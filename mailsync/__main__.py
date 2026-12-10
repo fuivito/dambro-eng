@@ -1,0 +1,70 @@
+"""python3 -m mailsync login | run
+
+  login   sign in to the mailbox once (device code); the token is cached in ~/.dambro
+  run     copy new email for the leads into the master
+
+Settings come from ~/.dambro/config.json, environment variables or flags:
+  {"client_id": "...", "tenant_id": "...", "master": "/path/to/Dambro_Master_Database.xlsx", "owner": "Enrico"}"""
+import argparse
+import os
+import sys
+
+from . import __version__
+from .core import SyncError, run
+from .graph import Auth, GraphClient, GraphError, load_config
+
+HOME = os.path.join(os.path.expanduser("~"), ".dambro")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="mailsync", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default=os.path.join(HOME, "config.json"))
+    ap.add_argument("--version", action="version", version=__version__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("login", help="sign in to the mailbox (once)")
+    r = sub.add_parser("run", help="copy new email for the leads into the master")
+    r.add_argument("--master", help="path of Dambro_Master_Database.xlsx")
+    r.add_argument("--owner", help="whose mailbox this is, as in the Owner list (e.g. Enrico)")
+    r.add_argument("--since", help="first pass only: how far back to read, YYYY-MM-DD")
+    r.add_argument("--mandate", help="store only email for leads of this mandate (the inbox is then not marked as checked)")
+    r.add_argument("--dry-run", action="store_true", help="show what would be stored, write nothing")
+    a = ap.parse_args(argv)
+    cfg = load_config(a.config)
+    for k in ("client_id", "tenant_id"):
+        if not cfg.get(k):
+            sys.exit(f"Missing {k}: put it in {a.config} or set DAMBRO_{k.upper()}. See mailsync/README.md.")
+    auth = Auth(cfg["client_id"], cfg["tenant_id"], os.path.join(HOME, "msal_cache.json"))
+    try:
+        if a.cmd == "login":
+            auth.token(interactive=True)
+            me = GraphClient(lambda: auth.token(interactive=False)).me()
+            print(f"Signed in as {me['address']}. Read-only access to mail; nothing can be sent or changed.")
+            return
+        master, owner = a.master or cfg.get("master"), a.owner or cfg.get("owner")
+        if not master or not owner:
+            sys.exit("Give --master and --owner (or put them in the config file).")
+        client = GraphClient(lambda: auth.token(interactive=False))
+        rep = run(master, client, owner, since=a.since, mandate=a.mandate, dry_run=a.dry_run,
+                  internal_domains=cfg.get("internal_domains") or ("dambrolimited.com",), report_dir=os.path.join(HOME, "reports"))
+    except (SyncError, GraphError) as e:
+        sys.exit(f"Stopped: {e}")
+    except Exception as e:                                  # the master tool's own refusals (DBError) and anything unexpected
+        sys.exit(f"Stopped, nothing was saved: {e}")
+    print(f"\n{'DRY RUN - nothing saved. ' if a.dry_run else ''}{rep['rows_added']} messages added, {rep['rows_completed']} completed, "
+          f"{rep['skipped']['already in the master']} already in the master.")
+    if rep["leads_with_new_replies"]:
+        print(f"{len(rep['leads_with_new_replies'])} leads have new replies to judge:")
+        for x in rep["leads_with_new_replies"]:
+            print(f"  {x['lead']}  {x['company']}  ({x['mandate']}, latest {x['latest']})")
+    if rep["ambiguous"]:
+        print(f"{len(rep['ambiguous'])} messages not stored because the lead was unclear (see the report).")
+    if rep["new_addresses"]:
+        print(f"{len(rep['new_addresses'])} addresses at known companies are not contacts yet (see the report).")
+    if rep["errors"]:
+        print(f"{len(rep['errors'])} conversations refused by the master tool (see the report).")
+    print(f"Sync log: {rep['sync_log']}")
+    print(f"Report: {rep.get('report_file')}")
+
+
+if __name__ == "__main__":
+    main()

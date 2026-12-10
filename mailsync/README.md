@@ -1,0 +1,63 @@
+# mailsync
+
+Copies the email exchanged with leads from one Outlook mailbox into the master database, so that Claude never has to
+read mailboxes to keep the history. Claude then only judges the new replies (`profiles-due`, reply review).
+
+**Read-only on the mailbox.** It signs in with the `Mail.Read` permission only: it cannot send, move, flag or delete
+anything. The only file it changes is the master, through the master's own tool, with the usual backup.
+
+## What a run does
+
+1. Reads the Sync log in the master to know where the last run stopped (the first run reads from `--since`).
+2. Lists the headers of every message in that window, in all folders except Deleted Items, Junk, Drafts and Outbox.
+3. Keeps only messages exchanged with a contact of a company that has a lead, or with that company's email domain.
+   Everything else is skipped without its text being downloaded. Personal addresses (Gmail, Outlook.com…) match only
+   when the exact address is a contact in the master.
+4. Skips messages the master already holds (same message ID, or same lead, direction and day within 15 minutes).
+5. Downloads the text of the rest, cuts quoted history, signatures and disclaimers, and stores each message as its
+   own row (UK time), grouped by conversation. A reply moves a lead to In conversation as usual.
+6. Marks the mailbox as checked in the Sync log and writes a report to `~/.dambro/reports/`.
+
+It lists, without storing anything for them: messages where the lead is unclear (a company with several open leads
+owned by others), and new addresses at known companies (people not yet in Contacts).
+
+## One-off setup by the Microsoft 365 administrator (about 15 minutes)
+
+In the Microsoft Entra admin centre (entra.microsoft.com), signed in as an administrator of dambrolimited.com:
+
+1. **Applications → App registrations → New registration.** Name: `Dambro mailsync`. Supported account types:
+   *Accounts in this organizational directory only*. Leave Redirect URI empty. Register.
+2. On the app's **Overview**, copy the **Application (client) ID** and the **Directory (tenant) ID**.
+3. **Authentication → Advanced settings → Allow public client flows: Yes.** Save.
+4. **API permissions → Add a permission → Microsoft Graph → Delegated permissions:** tick `Mail.Read` and `User.Read`.
+   Add. Optionally click *Grant admin consent for Dambro* so nobody gets a consent prompt.
+
+No client secret or certificate is needed. One registration serves everyone; each person signs in to their own mailbox.
+
+## Setup on each computer (Mac)
+
+1. Unzip `mailsync.zip` from the shared tools folder, e.g. into `~/dambro-mailsync`. Open Terminal there:
+   `cd ~/dambro-mailsync/mailsync-tool`
+2. Install the libraries (once): `python3 -m pip install --user -r requirements.txt`
+   (If macOS offers to install the developer tools for `python3`, accept.)
+3. Create `~/.dambro/config.json` with the two IDs from the administrator, the master's path and your owner name:
+   ```json
+   {"client_id": "…", "tenant_id": "…",
+    "master": "/Users/<you>/Library/CloudStorage/OneDrive-DambroLimited/enrico-vitto/db/Dambro_Master_Database.xlsx",
+    "owner": "Enrico"}
+   ```
+4. Sign in (once): `python3 -m mailsync login`, then open the link it prints and type the code.
+
+## Running it
+
+Close the master in Excel first (the run refuses an open master) and let OneDrive finish syncing.
+
+```
+python3 -m mailsync run --since 2025-06-01 --dry-run   # first time: see what would be stored, nothing is written
+python3 -m mailsync run --since 2025-06-01             # first pass: the whole history back to that date
+python3 -m mailsync run                                # every day after: only what is new since the last run
+python3 -m mailsync run --mandate "Dental buy-side (S&M)"   # only one mandate's leads (the inbox is not marked checked)
+```
+
+At the end it prints how many messages were added and the leads with new replies. Then ask Claude to review the
+replies: it reads only the new messages from the master, not the mailbox.

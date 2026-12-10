@@ -1,0 +1,188 @@
+import datetime
+import os
+
+import pytest
+
+from masterdb import masterdb as mdb
+from mailsync import core
+from mailsync.text import clean_body
+
+ME = "alice@dambrolimited.com"
+UTC = datetime.timezone.utc
+NOW = datetime.datetime.now(UTC).replace(second=0, microsecond=0)
+
+
+def ago(days, hours=0):
+    return (NOW - datetime.timedelta(days=days, hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def msg(mid, frm, to, when, subject="Hello", conv="conv-1", unique="Thanks, happy to talk next week.", body=None, cc=(), **extra):
+    rec = lambda a: {"emailAddress": {"address": a}}
+    m = {"id": mid, "internetMessageId": f"<{mid}@mail>", "conversationId": conv, "subject": subject, "from": rec(frm),
+         "toRecipients": [rec(a) for a in to], "ccRecipients": [rec(a) for a in cc], "sentDateTime": when, "receivedDateTime": when,
+         "parentFolderId": "inbox", "isDraft": False, "_unique": unique, "_body": body}
+    m.update(extra)
+    return m
+
+
+class FakeGraph:
+    def __init__(self, messages, me=ME):
+        self.messages, self.address = messages, me
+        self.bodies_asked = []
+
+    def me(self):
+        return {"address": self.address, "name": "Alice"}
+
+    def excluded_folder_ids(self):
+        return {"deleted"}
+
+    def list_messages(self, since, until):
+        for m in sorted(self.messages, key=lambda m: m["receivedDateTime"]):
+            if since <= m["receivedDateTime"] < until:
+                yield {k: v for k, v in m.items() if not k.startswith("_")}
+
+    def get_bodies(self, ids):
+        self.bodies_asked += list(ids)
+        by = {m["id"]: m for m in self.messages}
+        return {i: {"unique": by[i]["_unique"], "body": by[i]["_body"]} for i in ids}
+
+
+def rows(path, sheet="Activity"):
+    return mdb.Master(path).rows[sheet]
+
+
+def lead_of(path, company, mandate="Test mandate A"):
+    db = mdb.Master(path)
+    cid = next(c["Company ID"] for c in db.rows["Companies"] if c["Company name"] == company)
+    return next(l for l in db.rows["Leads"] if l["Company ID"] == cid and l["Mandate"] == mandate)
+
+
+def run(path, client, **kw):
+    kw.setdefault("since", (NOW - datetime.timedelta(days=30)).date().isoformat())
+    return core.run(path, client, "Alice", internal_domains=("dambrolimited.com",), log=lambda *a: None, **kw)
+
+
+def test_first_pass_stores_matched_mail_only(master):
+    client = FakeGraph([
+        msg("m1", ME, ["anna@acme-dental.de"], ago(5), subject="Intro", unique="Dear Anna, we act for a buyer..."),
+        msg("m2", "anna@acme-dental.de", [ME], ago(4), subject="RE: Intro"),
+        msg("m3", "someone@random.com", [ME], ago(4), conv="c-x"),                       # no company
+        msg("m4", "giovanni@dambrolimited.com", [ME], ago(3), conv="c-int"),            # internal only
+        msg("m5", "newperson@acme-dental.de", [ME], ago(2), conv="conv-1"),             # known domain, unknown person
+        msg("m6", "anna@acme-dental.de", [ME], ago(2), subject="Accepted: Call", conv="c-cal"),
+        msg("m7", "anna@acme-dental.de", [ME], ago(1), parentFolderId="deleted", conv="c-del"),
+    ])
+    rep = run(master, client)
+    assert rep["saved"] and rep["first_pass"]
+    assert rep["rows_added"] == 3
+    assert set(client.bodies_asked) == {"m1", "m2", "m5"}                   # bodies of unmatched mail are never fetched
+    assert rep["skipped"]["meeting responses"] == 1
+    assert "newperson@acme-dental.de" in rep["new_addresses"]
+    acts = rows(master)
+    assert [a["Direction"] for a in acts] == ["Out", "In", "In"]
+    assert acts[0]["Type"] == "Message" and acts[1]["Type"] == "Reply"
+    assert acts[1]["Contact ID"] and acts[1]["Thread ID"] == "conv-1"
+    lead = lead_of(master, "Acme Dental GmbH")
+    assert lead["Stage"] == "In conversation" and lead["Email"] == "Yes"
+    assert [x["lead"] for x in rep["leads_with_new_replies"]] == [lead["Lead ID"]]
+    log = rows(master, "Sync log")
+    assert len(log) == 1 and log[0]["Inbox"] == "Outlook" and log[0]["Account"] == ME and log[0]["Mode"] == "Update"
+
+
+def test_second_run_is_an_update_and_adds_nothing_twice(master):
+    msgs = [msg("m1", ME, ["anna@acme-dental.de"], ago(5)), msg("m2", "anna@acme-dental.de", [ME], ago(4))]
+    run(master, FakeGraph(msgs))
+    msgs.append(msg("m3", ME, ["anna@acme-dental.de"], ago(0, 2), unique="Great, Tuesday at 10 works."))
+    rep = core.run(master, FakeGraph(msgs), "Alice", log=lambda *a: None)          # no --since: starts a day before the last check
+    assert not rep["first_pass"] and rep["rows_added"] == 1
+    assert len(rows(master)) == 3
+    rep = core.run(master, FakeGraph(msgs), "Alice", since=(NOW - datetime.timedelta(days=30)).date().isoformat(), log=lambda *a: None)
+    assert rep["rows_added"] == 0 and len(rows(master)) == 3
+
+
+def test_first_run_needs_since(master):
+    with pytest.raises(core.SyncError, match="--since"):
+        core.run(master, FakeGraph([]), "Alice", log=lambda *a: None)
+
+
+def test_free_mail_matches_only_a_known_contact(master):
+    rep = run(master, FakeGraph([
+        msg("m1", "bruno.private@gmail.com", [ME], ago(3), conv="b1"),                  # a contact: stored
+        msg("m2", "stranger@gmail.com", [ME], ago(3), conv="b2"),                       # gmail but unknown: ignored
+    ]))
+    assert rep["rows_added"] == 1
+    # Beta has a lead in each mandate: the mailbox owner's open lead is chosen
+    assert rows(master)[0]["Lead ID"] == lead_of(master, "Beta Implants SL")["Lead ID"]
+
+
+def test_unclear_lead_is_reported_not_stored(master):
+    db = mdb.Master(master)
+    for l in db.rows["Leads"]:
+        db.update("Leads", l, "Owner", "Bob")
+    db.save("Alice")
+    rep = run(master, FakeGraph([msg("m9", "bruno.private@gmail.com", [ME], ago(2), conv="b9")]))
+    assert rep["rows_added"] == 0 and rep["ambiguous"][0]["company_name"] == "Beta Implants SL"
+
+
+def test_known_thread_decides_the_lead(master):
+    db = mdb.Master(master)
+    for l in db.rows["Leads"]:
+        db.update("Leads", l, "Owner", "Bob")
+    db.save("Alice")
+    b_lead = lead_of(master, "Beta Implants SL", "Test mandate B")
+    db = mdb.Master(master)
+    when = core.to_uk(ago(6))
+    mdb.run_ops(db, [{"op": "sync-thread", "lead": b_lead["Lead ID"], "channel": "Email", "thread_id": "b-thread", "profile_unchanged": True,
+                      "messages": [{"direction": "Out", "date": when.date().isoformat(), "time": when.strftime("%H:%M"), "text": "Opening email"}]}], "Alice")
+    db.save("Alice")
+    rep = run(master, FakeGraph([msg("m9", "bruno.private@gmail.com", [ME], ago(2), conv="b-thread")]))
+    assert rep["rows_added"] == 1 and rows(master)[-1]["Lead ID"] == b_lead["Lead ID"]
+
+
+def test_message_already_held_is_skipped(master):
+    lead = lead_of(master, "Acme Dental GmbH")
+    when = core.to_uk(ago(3))
+    db = mdb.Master(master)
+    mdb.run_ops(db, [{"op": "sync-thread", "lead": lead["Lead ID"], "channel": "Email", "profile_unchanged": True,
+                      "messages": [{"direction": "In", "date": when.date().isoformat(), "time": (when + datetime.timedelta(minutes=5)).strftime("%H:%M"),
+                                    "text": "Recorded earlier by Claude", "source_id": "outlook-item-123"}]}], "Alice")
+    db.save("Alice")
+    rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(3))]))
+    assert rep["rows_added"] == 0 and rep["skipped"]["already in the master"] == 1
+
+
+def test_mandate_filter_does_not_mark_the_inbox(master):
+    rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(3))]), mandate="Test mandate B")
+    assert rep["rows_added"] == 0 and "not marked" in rep["sync_log"]
+    assert rows(master, "Sync log") == []
+
+
+def test_dry_run_writes_nothing(master):
+    before = mdb.file_stamp(master)
+    rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(3))]), dry_run=True)
+    assert rep["rows_added"] == 1 and rep["saved"] is False
+    assert mdb.file_stamp(master) == before
+
+
+def test_master_open_in_excel_is_refused(master):
+    lock = os.path.join(os.path.dirname(master), "~$" + os.path.basename(master))
+    open(lock, "w").close()
+    with pytest.raises(mdb.DBError):
+        run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(3))]))
+
+
+def test_report_file_written(master, tmp_path):
+    rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(3))]), report_dir=str(tmp_path / "reports"))
+    assert os.path.exists(rep["report_file"])
+
+
+def test_clean_body_cuts_quotes_signatures_and_disclaimers():
+    body = ("Hi Enrico,\n\nYes, Thursday works. <https://track.example.com/x>\n[cid:image001.png@01DA]\n\nBest,\nAnna\n--\nAnna Example | CEO\n"
+            "This email and any attachments are confidential and intended solely for the addressee.\n")
+    t = clean_body(body)
+    assert t.startswith("Hi Enrico") and "Thursday works." in t and "Anna" in t
+    assert "confidential" not in t and "track.example.com" not in t and "cid:" not in t and "CEO" not in t
+    quoted = "Sounds good.\n\nOn Mon, 7 Dec 2026 at 10:00, Enrico wrote:\n> earlier text"
+    assert clean_body("", quoted) == "Sounds good."
+    assert clean_body(None, None) is None
+    assert clean_body("x" * 5000).endswith("[truncated: the full message is in Outlook]")
