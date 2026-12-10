@@ -186,3 +186,11 @@ def test_clean_body_cuts_quotes_signatures_and_disclaimers():
     assert clean_body("", quoted) == "Sounds good."
     assert clean_body(None, None) is None
     assert clean_body("x" * 5000).endswith("[truncated: the full message is in Outlook]")
+
+
+def test_client_folders_are_read_and_new_mail_arrives_by_update(master):
+    msgs = [msg("m1", ME, ["anna@acme-dental.de"], ago(10), parentFolderId="folder-clients-acme")]
+    run(master, FakeGraph(msgs))                                                     # first pass, mail filed in a client folder
+    msgs.append(msg("m2", "anna@acme-dental.de", [ME], ago(0, 1), parentFolderId="folder-clients-acme", unique="Yes, let's talk."))
+    rep = core.run(master, FakeGraph(msgs), "Alice", log=lambda *a: None)            # later run: only what is new
+    assert rep["rows_added"] == 1 and [a["Direction"] for a in rows(master)] == ["Out", "In"]
