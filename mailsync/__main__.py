@@ -66,6 +66,10 @@ def main(argv=None):
         print(f"{len(rep['ambiguous'])} messages not stored because the lead was unclear (see the report).")
     if rep["new_addresses"]:
         print(f"{len(rep['new_addresses'])} addresses at known companies are not contacts yet (see the report).")
+    if rep.get("domain_not_contacted"):
+        print(f"{len(rep['domain_not_contacted'])} addresses wrote from companies we never contacted (not stored; see the report):")
+        for a, x in rep["domain_not_contacted"].items():
+            print(f"  {a}  ({x['company_name']}, {x['messages']} messages, first {x['first_date']})")
     if rep["errors"]:
         print(f"{len(rep['errors'])} conversations refused by the master tool (see the report).")
     print(f"Sync log: {rep['sync_log']}")

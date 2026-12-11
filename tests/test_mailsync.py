@@ -250,3 +250,39 @@ def test_since_on_a_finished_backfill_rereads_history_without_duplicates(master)
     rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(8)), msg("m2", ME, ["anna@acme-dental.de"], ago(7), conv="c3")]))
     assert not rep["first_pass"] and rep["rows_added"] == 1 and rep["skipped"]["already in the master"] == 1
     assert rows(master, "Sync log")[0]["Mode"] == "Update"
+
+
+def test_newsletter_from_a_lead_domain_is_not_a_reply(master):
+    rep = run(master, FakeGraph([
+        msg("m1", "newsletter@acme-dental.de", [ME], ago(6), conv="n1", subject="Our autumn offers"),
+        msg("m2", "info@communication.acme-dental.de", [ME], ago(5), conv="n2", subject="Product news"),
+    ]))
+    assert rep["rows_added"] == 0 and rep["skipped"]["automated sender at a lead's domain"] == 2
+    assert lead_of(master, "Acme Dental GmbH")["Stage"] == "To contact"
+
+
+def test_unknown_person_at_a_company_never_contacted_is_listed_not_stored(master):
+    rep = run(master, FakeGraph([msg("m1", "ceo@acme-dental.de", [ME], ago(4), conv="x1", subject="Interested?")]))
+    assert rep["rows_added"] == 0 and rep["skipped"]["domain only, company never contacted"] == 1
+    assert rep["domain_not_contacted"]["ceo@acme-dental.de"]["company_name"] == "Acme Dental GmbH"
+    assert lead_of(master, "Acme Dental GmbH")["Stage"] == "To contact"
+
+
+def test_unknown_person_counts_once_we_have_written_to_the_company(master):
+    rep = run(master, FakeGraph([
+        msg("m1", ME, ["ceo@acme-dental.de"], ago(5), conv="x1", subject="Intro"),            # we write first (domain only)
+        msg("m2", "assistant@acme-dental.de", [ME], ago(4), conv="x1", subject="RE: Intro"),
+    ]))
+    assert rep["rows_added"] == 2 and rep["domain_not_contacted"] == {}
+
+
+def test_known_contact_is_stored_even_before_any_outreach(master):
+    rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(3), conv="k1")]))
+    assert rep["rows_added"] == 1
+
+
+def test_is_automated():
+    assert core.is_automated("no-reply@x.com") and core.is_automated("microsoft365@communication.microsoft.com")
+    assert core.is_automated("newsletter@x.com") and core.is_automated("noreply+tag@x.com") and core.is_automated("microsoft-noreply@microsoft.com")
+    assert not core.is_automated("info@smalldental.de") and not core.is_automated("anna@acme-dental.de")
+    assert not core.is_automated("bob@email.acme.com", {"email.acme.com"})   # a company whose own domain looks like a mailing domain

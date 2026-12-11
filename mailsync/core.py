@@ -28,6 +28,13 @@ FREE_MAIL = set(mdb.IGNORED_DOMAINS) | {
     "outlook.es", "outlook.fr", "outlook.de", "gmx.de", "gmx.net", "gmx.com", "web.de", "t-online.de", "libero.it", "virgilio.it",
     "tiscali.it", "alice.it", "tin.it", "orange.fr", "wanadoo.fr", "free.fr", "sfr.fr", "laposte.net", "btinternet.com", "sky.com",
     "telefonica.net", "bluewin.ch", "seznam.cz", "wp.pl", "o2.pl", "onet.pl", "interia.pl", "mail.ru", "yandex.ru", "qq.com", "163.com"}
+# Senders that are machines, not people: never stored when only their company's domain is known.
+AUTOMATED_LOCAL = re.compile(r"^(?:no-?reply|do-?not-?reply|donotreply|noreply|notifications?|notify|alerts?|news(?:letters?)?|marketing|"
+                             r"mailer-daemon|postmaster|bounces?|updates?|communications?|digest|automated|system|account-?security|"
+                             r"billing|invoices?|receipts?|webinars?|surveys?)(?:[.+_-].*)?$", re.I)   # not info@/hello@: small firms reply from those
+NOREPLY_ANYWHERE = re.compile(r"(?:^|[.+_-])(?:no-?reply|do-?not-?reply|donotreply|mailer-daemon)(?:$|[.+_-])", re.I)
+AUTOMATED_SUBDOMAIN = re.compile(r"^(?:communications?|email|e|mailer|mailing|news|newsletters?|marketing|mkt|notifications?|"
+                                 r"alerts?|updates?|bounces?|em|go|engage|campaign|reply)\.", re.I)
 RESPONSE_SUBJECT = re.compile(r"^\s*(?:accepted|declined|tentative|tentatively accepted|canceled|cancelled|accettato|rifiutato|"
                               r"provvisorio|annullato|angenommen|abgelehnt|mit vorbehalt|accepté|refusé|aceptado|rechazado)\s*:", re.I)
 
@@ -53,6 +60,15 @@ def norm_domain(d):
     d = str(d or "").strip().lower()
     d = re.sub(r"^[a-z]+://", "", d).split("/")[0].split("?")[0].split(":")[0]
     return d[4:] if d.startswith("www.") else d
+
+
+def is_automated(address, company_domains=()):
+    """True for a machine sender: noreply@, newsletter@, info@…, or a mailing subdomain such as communication.microsoft.com
+    (a subdomain that is itself a company's domain in the master does not count)."""
+    local, _, d = address.partition("@")
+    if AUTOMATED_LOCAL.match(local) or NOREPLY_ANYWHERE.search(local):
+        return True
+    return bool(AUTOMATED_SUBDOMAIN.match(d)) and d not in company_domains
 
 
 def domain_chain(d):
@@ -100,6 +116,9 @@ class Index:
             if a["Channel"] == "Email" and a["Lead ID"] in lead_ids and (a.get("Source ID") or a.get("Message")):
                 self.stored.setdefault(a["Lead ID"], []).append(a)
         self.source_ids = {str(a["Source ID"]) for a in db.rows["Activity"] if a.get("Source ID")}
+        # companies we have written to (any channel): only these can "reply" from an address that is not a known contact
+        self.contacted = {db.lead[a["Lead ID"]]["Company ID"] for a in db.rows["Activity"]
+                          if a.get("Direction") == "Out" and a.get("Lead ID") in db.lead}
 
     def is_internal(self, address, me):
         return address == me or domain_of(address) in self.internal
@@ -188,6 +207,8 @@ def plan_window(db, account, since=None, now=None):
 def collect(client, index, me, owner, start, end, excluded_folders, report):
     """Headers -> [(lead, contact, message header)] for messages with a lead and not yet stored."""
     picked, seen = [], set()
+    contacted = set(index.contacted)                 # grows as this run meets our own messages, oldest first
+    company_domains = set(index.by_domain)
     for m in client.list_messages(utc_iso(start), utc_iso(end)):
         report["scanned"] += 1
         if m.get("isDraft") or m.get("parentFolderId") in excluded_folders:
@@ -204,13 +225,27 @@ def collect(client, index, me, owner, start, end, excluded_folders, report):
             continue
         companies = OrderedDict()                   # company -> first contact found in it
         matched = {}                                # company -> (counterpart address, "contact" or "domain")
-        unknown, ambiguous_domain = [], []
+        unknown, ambiguous_domain, dropped = [], [], set()
         tl = index.thread_lead.get(m.get("conversationId") or "")
         thread_cid = index.db.lead[tl]["Company ID"] if tl else None
         for a in others:
             hits = index.companies_for(a)
             if len({h[0] for h in hits}) > 1 and thread_cid in {h[0] for h in hits}:
                 hits = [h for h in hits if h[0] == thread_cid]     # the conversation is already filed under one of them
+            if hits and all(h[2] == "domain" for h in hits):
+                if is_automated(a, company_domains):                 # a machine at a lead's domain: newsletters, notices
+                    dropped.add("automated sender at a lead's domain")
+                    continue
+                if not out:                                          # someone we don't know, at a company we never wrote to
+                    fresh = [h for h in hits if h[0] not in contacted and h[0] != thread_cid]
+                    for cid, _, _ in fresh:
+                        report["domain_not_contacted"].setdefault(a, {"company": cid, "company_name": index.db.name_of(cid),
+                                                                      "first_date": str(to_uk(m["receivedDateTime"]).date()),
+                                                                      "subject": m.get("subject"), "messages": 0})["messages"] += 1
+                    hits = [h for h in hits if h not in fresh]
+                    if not hits:
+                        dropped.add("domain only, company never contacted")
+                        continue
             if len(hits) > 1 and all(h[2] == "domain" for h in hits):
                 ambiguous_domain.append(a)
                 continue
@@ -222,6 +257,8 @@ def collect(client, index, me, owner, start, end, excluded_folders, report):
                 if how == "domain":
                     unknown.append((cid, a))
         if not companies:
+            for why in dropped:
+                report["skipped"][why] = report["skipped"].get(why, 0) + 1
             if ambiguous_domain:
                 report["ambiguous"].append({"why": "domain shared by several companies", "addresses": ambiguous_domain,
                                             "date": str(to_uk(m["receivedDateTime"]).date()), "subject": m.get("subject")})
@@ -229,6 +266,8 @@ def collect(client, index, me, owner, start, end, excluded_folders, report):
         when = to_uk(m.get("sentDateTime") or m["receivedDateTime"])
         direction = "Out" if out else "In"
         sid = m.get("internetMessageId") or ("graph:" + m["id"])
+        if out:
+            contacted.update(companies)
         for cid, pid in companies.items():
             lead, why = index.choose_lead(cid, m.get("conversationId"), owner)
             if not lead:
@@ -332,7 +371,7 @@ def run(master, client, owner, by=None, since=None, mandate=None, dry_run=False,
     index = Index(db, mandate, internal_domains)
     report = {"mailbox": me, "from": start.isoformat(), "to": end.isoformat(), "first_pass": first_pass, "mandate": mandate, "dry_run": dry_run,
               "scanned": 0, "matched": 0, "skipped": {"meeting responses": 0, "internal or no counterpart": 0, "already in the master": 0},
-              "ambiguous": [], "new_addresses": {}, "errors": []}
+              "ambiguous": [], "new_addresses": {}, "domain_not_contacted": {}, "errors": []}
     picked = collect(client, index, me, owner, start, end, client.excluded_folder_ids(), report)
     report["matched"] = len(picked)
     report["messages"] = describe(picked, db)

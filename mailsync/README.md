@@ -12,7 +12,10 @@ anything. The only file it changes is the master, through the master's own tool,
 2. Lists the headers of every message in that window, in all folders except Deleted Items, Junk, Drafts and Outbox.
 3. Keeps only messages exchanged with a contact of a company that has a lead, or with that company's email domain.
    Everything else is skipped without its text being downloaded. Personal addresses (Gmail, Outlook.com…) match only
-   when the exact address is a contact in the master.
+   when the exact address is a contact in the master. Mail recognised only by the domain (the sender is not a contact)
+   counts only from a company we have already written to, and never from a machine sender (noreply@, newsletter@,
+   communication.example.com…): otherwise a lead's newsletter would read as a reply. Mail from a person at a company we
+   never contacted is listed in the report (possible inbound interest), not stored.
 4. Skips messages the master already holds (same message ID, or same lead, direction and day within 15 minutes).
 5. Downloads the text of the rest, cuts quoted history, signatures and disclaimers, and stores each message as its
    own row (UK time), grouped by conversation. A reply moves a lead to In conversation as usual.
