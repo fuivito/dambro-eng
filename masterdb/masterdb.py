@@ -1572,6 +1572,11 @@ def op_sync_thread(db, op, by, refs=None):
     known_fp = {fingerprint(a["Lead ID"], a["Direction"], a["Date"], a["Message"]) for a in db.rows["Activity"] if a["Lead ID"] == lead["Lead ID"] and a.get("Message")}
     placeholders = [a for a in db.rows["Activity"] if a["Lead ID"] == lead["Lead ID"] and a["Type"] in ("Message", "Follow-up", "Reply") and not a.get("Source ID") and not a.get("Message")]
     res = {"lead": lead["Lead ID"], "added": [], "completed": [], "already_recorded": 0}
+    # the newest moment already recorded for this lead: only a message after it is news (it overtakes an agreed next step);
+    # older history filled in later, or text added to a row already recorded, is not
+    newest_before = max([(str(a["Date"])[:10], str(a.get("Time") or "")) for a in db.rows["Activity"]
+                         if a["Lead ID"] == lead["Lead ID"] and a.get("Date")] or [("", "")])
+    news = False
     prev_dir = None
     ins_sorted = [(x["date"], x["time"] or "") for x in clean if x["dir"] == "In"]
     first_in = min(ins_sorted) if ins_sorted else None
@@ -1626,6 +1631,7 @@ def op_sync_thread(db, op, by, refs=None):
                                          "Type": typ, "Summary": summary, "By": op.get("by") or by, "Time": x["time"], "Subject": x["subject"], "Message": x["text"],
                                          "Source ID": x["sid"], "Thread ID": op.get("thread_id")})
             res["added"].append(rec["Activity ID"])
+            news = news or (str(x["date"]), x["time"] or "") > newest_before
         known.add(x["sid"])
         known_fp.add(fp)
         prev_dir = x["dir"]
@@ -1640,7 +1646,7 @@ def op_sync_thread(db, op, by, refs=None):
         raise DBError(f"sync-thread: new replies were stored for lead {lead['Lead ID']} but profile was not given. Rewrite the company profile from the current profile "
                       "plus the new messages (or pass \"profile_unchanged\": true when they add nothing)")
     reopen = False
-    if res["added"] or res["completed"]:
+    if news:
         if lead["Next action date"] and not COMPUTED_ACTION.match(lead["Next action"] or "") and "next_action" not in op:
             upd["next_action"], upd["next_action_date"] = None, None   # the agreed step is overtaken by the new messages
     if lead["Stage"] == "To contact" and ins:

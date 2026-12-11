@@ -286,3 +286,52 @@ def test_is_automated():
     assert core.is_automated("newsletter@x.com") and core.is_automated("noreply+tag@x.com") and core.is_automated("microsoft-noreply@microsoft.com")
     assert not core.is_automated("info@smalldental.de") and not core.is_automated("anna@acme-dental.de")
     assert not core.is_automated("bob@email.acme.com", {"email.acme.com"})   # a company whose own domain looks like a mailing domain
+
+
+def test_preview_writes_a_spreadsheet_and_leaves_the_master_alone(master, tmp_path):
+    from openpyxl import load_workbook
+    before = mdb.file_stamp(master)
+    rep = run(master, FakeGraph([
+        msg("m1", ME, ["anna@acme-dental.de"], ago(5), subject="Intro", unique="Dear Anna, we act for a buyer."),
+        msg("m2", "anna@acme-dental.de", [ME], ago(4), subject="RE: Intro", unique="Happy to talk next week."),
+        msg("m3", "newsletter@acme-dental.de", [ME], ago(3), conv="n1"),
+    ]), preview=True, report_dir=str(tmp_path / "reports"))
+    assert rep["saved"] is False and mdb.file_stamp(master) == before
+    wb = load_workbook(rep["preview_file"])
+    assert wb.sheetnames == ["Summary", "Activity", "Leads changed", "Not stored or to check"]
+    acts = list(wb["Activity"].values)
+    head = acts[0]
+    assert head[0] == "Change" and "Message" in head and "Row check" not in head
+    texts = [r[head.index("Message")] for r in acts[1:]]
+    assert texts == ["Dear Anna, we act for a buyer.", "Happy to talk next week."]
+    assert {r[head.index("Company")] for r in acts[1:]} == {"Acme Dental GmbH"}
+    assert all(r[head.index("Contact")] == "Anna Example" for r in acts[1:])
+    leads = list(wb["Leads changed"].values)
+    assert any(r[3] == "Stage" and r[4] == "To contact" and r[5] == "In conversation" for r in leads[1:])
+
+
+def _agree_step(path, company, step, days_ahead=5, last_seen_days=2):
+    """Record a conversation up to last_seen_days ago, then an agreed next step on the lead (as Claude would)."""
+    lead = lead_of(path, company)
+    db = mdb.Master(path)
+    seen = core.to_uk(ago(last_seen_days))
+    mdb.run_ops(db, [{"op": "sync-thread", "lead": lead["Lead ID"], "channel": "Email", "thread_id": "agreed", "profile_unchanged": True,
+                      "messages": [{"direction": "In", "date": seen.date().isoformat(), "time": seen.strftime("%H:%M"), "text": "Let's speak on Thursday."}]},
+                     {"op": "set-lead", "lead": lead["Lead ID"], "next_action": step,
+                      "next_action_date": (NOW + datetime.timedelta(days=days_ahead)).date().isoformat()}], "Alice")
+    db.save("Alice")
+    return lead["Lead ID"]
+
+
+def test_older_history_keeps_an_agreed_next_step(master):
+    lid = _agree_step(master, "Acme Dental GmbH", "Call Anna Thursday")
+    rep = run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(9), conv="old", unique="Opening email from weeks ago.")]))
+    assert rep["rows_added"] == 1
+    assert mdb.Master(master).lead[lid]["Next action"] == "Call Anna Thursday"
+
+
+def test_a_genuinely_new_message_clears_the_agreed_step(master):
+    lid = _agree_step(master, "Acme Dental GmbH", "Call Anna Thursday")
+    rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(0, 1), conv="agreed", unique="Sorry, need to move our call.")]))
+    assert rep["rows_added"] == 1
+    assert mdb.Master(master).lead[lid]["Next action"] != "Call Anna Thursday"

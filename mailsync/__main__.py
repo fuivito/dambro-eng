@@ -33,6 +33,7 @@ def main(argv=None):
     r.add_argument("--since", help="first pass only: how far back to read, YYYY-MM-DD")
     r.add_argument("--mandate", help="store only email for leads of this mandate (the inbox is then not marked as checked)")
     r.add_argument("--dry-run", action="store_true", help="show what would be stored, write nothing")
+    r.add_argument("--preview", action="store_true", help="a dry run that also writes a spreadsheet of the rows it would store, in ~/.dambro/reports")
     a = ap.parse_args(argv)
     cfg = load_config(a.config)
     for k in ("client_id", "tenant_id"):
@@ -49,14 +50,14 @@ def main(argv=None):
         if not master or not owner:
             sys.exit("Give --master and --owner (or put them in the config file).")
         client = GraphClient(lambda: auth.token(interactive=False))
-        rep = run(master, client, owner, since=a.since, mandate=a.mandate, dry_run=a.dry_run,
+        rep = run(master, client, owner, since=a.since, mandate=a.mandate, dry_run=a.dry_run, preview=a.preview,
                   internal_domains=cfg.get("internal_domains") or ("dambrolimited.com",), report_dir=os.path.join(HOME, "reports"))
     except (SyncError, GraphError) as e:
         sys.exit(f"Stopped: {e}")
     except Exception as e:                                  # the master tool's own refusals (DBError) and anything unexpected
         sys.exit(f"Stopped, nothing was saved: {e}")
     print_matches(rep.get("messages") or [])
-    print(f"\n{'DRY RUN - nothing saved. ' if a.dry_run else ''}{rep['rows_added']} messages added, {rep['rows_completed']} completed, "
+    print(f"\n{'DRY RUN - nothing saved. ' if rep['dry_run'] else ''}{rep['rows_added']} messages added, {rep['rows_completed']} completed, "
           f"{rep['skipped']['already in the master']} already in the master.")
     if rep["leads_with_new_replies"]:
         print(f"{len(rep['leads_with_new_replies'])} leads have new replies to judge:")
@@ -74,6 +75,8 @@ def main(argv=None):
         print(f"{len(rep['errors'])} conversations refused by the master tool (see the report).")
     print(f"Sync log: {rep['sync_log']}")
     print(f"Report: {rep.get('report_file')}")
+    if rep.get("preview_file"):
+        print(f"Preview spreadsheet: {rep['preview_file']}")
 
 
 def print_matches(messages):

@@ -355,8 +355,10 @@ def mark_checked(db, account, start, end, first_pass, by):
 
 
 def run(master, client, owner, by=None, since=None, mandate=None, dry_run=False, internal_domains=("dambrolimited.com",),
-        now=None, report_dir=None, log=print):
+        now=None, report_dir=None, log=print, preview=False):
+    """preview=True: a dry run that also writes a spreadsheet of the rows it would store (to report_dir)."""
     by = by or owner
+    dry_run = dry_run or preview
     if not dry_run:
         mdb.write_guard(master)                       # refuses a master open in Excel before anything is read
     db = mdb.Master(master)
@@ -369,6 +371,7 @@ def run(master, client, owner, by=None, since=None, mandate=None, dry_run=False,
     log(f"Reading {me} from {start:%d/%m/%Y %H:%M} to {end:%d/%m/%Y %H:%M} (UK time)"
         f"{' - first pass' if first_pass else ''}{' - mandate ' + mandate if mandate else ''}{' - dry run' if dry_run else ''}")
     index = Index(db, mandate, internal_domains)
+    before_leads = {l["Lead ID"]: dict(l) for l in db.rows["Leads"]}
     report = {"mailbox": me, "from": start.isoformat(), "to": end.isoformat(), "first_pass": first_pass, "mandate": mandate, "dry_run": dry_run,
               "scanned": 0, "matched": 0, "skipped": {"meeting responses": 0, "internal or no counterpart": 0, "already in the master": 0},
               "ambiguous": [], "new_addresses": {}, "domain_not_contacted": {}, "errors": []}
@@ -403,6 +406,10 @@ def run(master, client, owner, by=None, since=None, mandate=None, dry_run=False,
         res = db.save(by)
         report["saved"] = bool(res.get("saved"))
         report["backup"] = res.get("backup")
+    if preview and report_dir:
+        from . import preview as pv
+        os.makedirs(report_dir, exist_ok=True)
+        report["preview_file"] = pv.write(os.path.join(report_dir, f"mailsync-{end:%Y%m%d-%H%M}-preview.xlsx"), before_leads, db, added, completed, report)
     if report_dir:
         os.makedirs(report_dir, exist_ok=True)
         path = os.path.join(report_dir, f"mailsync-{end:%Y%m%d-%H%M}{'-dry' if dry_run else ''}.json")

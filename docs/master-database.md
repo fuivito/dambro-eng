@@ -79,7 +79,7 @@ The tool works out Stage, the three channel columns, Reply received, Reply summa
 | On hold, or Closed with a Revisit on date | Revisit | the revisit date |
 | A specific step was agreed | That step, in a few words ("Call Anna 17/11 10:30 UK: log outcome") | the agreed date |
 
-- An agreed step is written with `next_action` and `next_action_date` (both required) on `log`, `sync-thread` or `set-lead`. Keep it telegraphic, at most 160 characters. It replaces the computed step until something new happens on the lead: a new message or call clears it unless the same operation gives a new one.
+- An agreed step is written with `next_action` and `next_action_date` (both required) on `log`, `sync-thread` or `set-lead`. Keep it telegraphic, at most 160 characters. It replaces the computed step until something new happens on the lead: a new message or call clears it unless the same operation gives a new one. With `sync-thread`, only a message newer than everything already recorded for the lead counts as new: filling in older history, or adding the text of a message already recorded, keeps the agreed step.
 - The tool refuses an agreed step that reads like one it computes ("Follow-up: Email", "Reply to …"): leave `next_action` out and let it work that out.
 - A follow-up in a conversation is written from the thread and checked one by one, never from a template (procedures/follow-up-routine.md in the analyst skill). A follow-up to someone who never replied may be short and standard.
 - The gap, the number of conversation follow-ups and the reply time are on the Lists sheet (Setting and Days): Days between follow-ups (7), Follow-ups in a conversation (2), Answer a reply within (days) (1). Run `refresh` after changing them.
