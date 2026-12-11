@@ -9,7 +9,7 @@ Read commands (print JSON, change nothing):
   check       MASTER                          integrity report; exit code 1 if errors
   queue       MASTER --mandate M [--stage "To contact"] [--include-contacted] [--fit Fit] [--limit N]
   profiles-due MASTER [--mandate M] [--owner NAME] [--limit N]   companies whose profile is missing or older than their latest reply
-  unreviewed  MASTER [--mandate M] [--owner NAME] [--limit N]   replies stored by mailsync and not judged yet, with what is needed to judge them
+  unreviewed  MASTER [--mandate M] [--owner NAME | --person NAME] [--limit N]   replies stored by mailsync, not judged yet (--person: own leads plus own mailbox)
   todo        MASTER [--mandate M] [--on YYYY-MM-DD] [--limit N]   the work list: our move, follow-ups due, try again
   show        MASTER (--lead L0001 | --company C0001 | --text "name, domain, person, email")
   needs       MASTER [--mandate M] [--stage S ...] [--limit N]    what is missing: contacts, emails, fields
@@ -1067,9 +1067,10 @@ def op_review(db, op):
     return {"activity": a["Activity ID"], "lead": a["Lead ID"], "summary_before": cur or None, "summary": new}
 
 
-def unreviewed(db, mandate=None, owner=None, limit=0):
+def unreviewed(db, mandate=None, owner=None, limit=0, person=None):
     """Leads with replies stored by mailsync and not judged yet ([not reviewed]), with what is needed to judge them:
-    the new messages in full, the few before them, the current profile and the lead's position. The mailbox is not read."""
+    the new messages in full, the few before them, the current profile and the lead's position. The mailbox is not read.
+    person: the leads this person owns plus those with unreviewed replies that came through their mailbox (By)."""
     by_lead = {}
     for a in db.rows["Activity"]:
         by_lead.setdefault(a["Lead ID"], []).append(a)
@@ -1083,6 +1084,8 @@ def unreviewed(db, mandate=None, owner=None, limit=0):
         marked = [i for i, a in enumerate(acts) if str(a["Summary"] or "").startswith(UNREVIEWED.strip())]
         if not marked:
             continue
+        if person and l["Owner"] != person and not any(acts[i].get("By") == person for i in marked):
+            continue
         first = marked[0]
         c = db.company[l["Company ID"]]
         view = lambda a, n: {"id": a["Activity ID"], "date": a["Date"], "time": a.get("Time"), "direction": a["Direction"], "channel": a["Channel"],
@@ -1090,7 +1093,7 @@ def unreviewed(db, mandate=None, owner=None, limit=0):
                              "summary": a["Summary"], "text": (a.get("Message") or "")[:n] or None}
         res.append({"lead": lid, "company": c["Company name"], "company_id": c["Company ID"], "mandate": l["Mandate"], "owner": l["Owner"],
                     "stage": l["Stage"], "outcome": l["Outcome"], "next_action": l["Next action"], "next_action_date": l["Next action date"],
-                    "profile": c.get("Profile"), "profile_as_of": c.get("Profile as of"), "profile_state": profile_state(db, c, acts),
+                    "came_through": sorted({acts[i].get("By") for i in marked if acts[i].get("By")}), "profile": c.get("Profile"), "profile_as_of": c.get("Profile as of"), "profile_state": profile_state(db, c, acts),
                     "before": [view(a, 600) for a in acts[max(0, first - 3):first]],
                     "new": [dict(view(a, 4000), needs_summary=i in marked) for i, a in enumerate(acts) if i >= first],
                     "latest": str(acts[marked[-1]]["Date"])})
@@ -3020,7 +3023,7 @@ def main():
     p = sub.add_parser("queue"); p.add_argument("master"); p.add_argument("--mandate", required=True); p.add_argument("--stage", default="To contact"); p.add_argument("--fit"); p.add_argument("--limit", type=int, default=0)
     p.add_argument("--include-contacted", action="store_true", help="with To contact: also leads already written to (by default only those never contacted)")
     p = sub.add_parser("profiles-due"); p.add_argument("master"); p.add_argument("--mandate"); p.add_argument("--owner"); p.add_argument("--limit", type=int, default=0)
-    p = sub.add_parser("unreviewed"); p.add_argument("master"); p.add_argument("--mandate"); p.add_argument("--owner"); p.add_argument("--limit", type=int, default=0)
+    p = sub.add_parser("unreviewed"); p.add_argument("master"); p.add_argument("--mandate"); p.add_argument("--owner"); p.add_argument("--person"); p.add_argument("--limit", type=int, default=0)
     p = sub.add_parser("duplicates"); p.add_argument("master")
     p = sub.add_parser("who"); p.add_argument("master"); p.add_argument("--email"); p.add_argument("--name"); p.add_argument("--linkedin"); p.add_argument("--domain")
     p = sub.add_parser("thread"); p.add_argument("master"); p.add_argument("--lead", required=True)
@@ -3151,7 +3154,7 @@ def main():
         elif a.cmd == "profiles-due":
             out(profiles_due(db, a.mandate, a.owner, a.limit))
         elif a.cmd == "unreviewed":
-            out(unreviewed(db, a.mandate, a.owner, a.limit))
+            out(unreviewed(db, a.mandate, a.owner, a.limit, a.person))
         elif a.cmd == "show":
             if a.lead:
                 if a.lead not in db.lead:

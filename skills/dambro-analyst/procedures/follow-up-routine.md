@@ -20,7 +20,7 @@ The tool writes the Next action of every lead (references/master-database.md, "W
 
 Run Reply Review in Update mode for the user's inboxes (procedures/reply-review.md). This records sent follow-ups and new replies, so nobody gets a follow-up after answering and the next step moves on. Each new reply, call or meeting comes with the company profile rewritten from the current profile plus what is new (references/master-database.md, "The company profile").
 
-- **Email kept by mailsync** (the Outlook row in `last-checked` has `by` "mailsync"): do not read Outlook. mailsync has already stored sent follow-ups and replies. Run `unreviewed --owner <user>` and judge each lead it lists (reply-review.md, section "Mail kept by mailsync"). If mailsync last ran before this morning, ask the user to run it first and wait.
+- **Email kept by mailsync** (the Outlook row in `last-checked` has `by` "mailsync"): do not read Outlook. mailsync has already stored sent follow-ups and replies. Run `unreviewed --person <user>` (his leads, plus replies that came through his mailbox on others' leads) and judge each lead it lists (reply-review.md, section "Mail kept by mailsync"). If mailsync last ran before this morning, ask the user to run it first and wait.
 - **Email not kept by mailsync:** Reply Review's update, sections "Two modes" and "Reading email at low cost".
 - **LinkedIn and Sales Navigator:** always the browser update.
 

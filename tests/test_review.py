@@ -72,3 +72,21 @@ def test_mailsync_marks_its_sync_log_row(master):
     assert log["By"] == "mailsync"
 
     assert mdb.last_checked(mdb.Master(master), ME)["inboxes"][0]["by"] == "mailsync"
+
+
+def test_unreviewed_for_a_person_includes_replies_through_their_mailbox_on_others_leads(master):
+    db = mdb.Master(master)
+    for l in db.rows["Leads"]:
+        db.update("Leads", l, "Owner", "Bob")                    # the lead belongs to someone else
+    db.save("Alice")
+    db = mdb.Master(master)
+    lead = lead_of(master, "Acme Dental GmbH")
+    mdb.run_ops(db, [{"op": "sync-thread", "lead": lead["Lead ID"], "channel": "Email", "thread_id": "t", "unreviewed": True, "profile_unchanged": True,
+                      "messages": [{"direction": "In", "date": datetime.date.today().isoformat(), "text": "Yes, let's talk."}]}], "Alice")
+    db.save("Alice")
+    db = mdb.Master(master)
+    assert mdb.unreviewed(db, owner="Alice")["leads"] == 0
+    res = mdb.unreviewed(db, person="Alice")
+    assert res["leads"] == 1 and res["to_review"][0]["came_through"] == ["Alice"]
+    assert mdb.unreviewed(db, person="Bob")["leads"] == 1              # and still on the owner's list
+    assert mdb.unreviewed(db, person="Carol")["leads"] == 0
