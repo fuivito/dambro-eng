@@ -18,7 +18,9 @@ anything. The only file it changes is the master, through the master's own tool,
    never contacted is listed in the report (possible inbound interest), not stored.
 4. Skips messages the master already holds (same message ID, or same lead, direction and day within 15 minutes).
 5. Downloads the text of the rest, cuts quoted history, signatures and disclaimers, and stores each message as its
-   own row (UK time), grouped by conversation. A reply moves a lead to In conversation as usual.
+   own row (UK time), grouped by conversation. A reply moves a lead to In conversation as usual. mailsync does not
+   judge replies: a new reply's summary starts with `[not reviewed]` and the lead's Reply summary reads "New reply
+   DD/MM - not reviewed yet" until Claude's reply review writes the real one. A summary someone already wrote is kept.
 6. Runs the safety check (below), marks the mailbox as checked in the Sync log and writes a report to `~/.dambro/reports/`.
 
 ## The safety check

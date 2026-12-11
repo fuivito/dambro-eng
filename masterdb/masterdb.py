@@ -83,6 +83,7 @@ SETTINGS = [("Days between follow-ups", 7), ("Follow-ups in a conversation", 2),
 PROFILE_MAX = 2500
 COMPUTED_ACTION = re.compile(r"^(First message: |Follow-up( \d+/\d+)?: (LinkedIn|InMail|Email)|Reply to |Close: no response|No reply to \d+ follow-ups|Revisit$|Check thread: )")
 TOUCH_TYPES = {"Message", "Follow-up", "Reply", "Call", "Meeting"}
+UNREVIEWED = "[not reviewed] "   # prefix of a reply's Activity summary written by mailsync from the raw text; reply review replaces it
 IGNORED_DOMAINS = {"linkedin.com", "facebook.com", "instagram.com", "gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "google.com", "x.com", "twitter.com", "youtube.com"}
 COUNTRY_ALIASES = {"uk": "United Kingdom", "u.k.": "United Kingdom", "great britain": "United Kingdom", "england": "United Kingdom", "scotland": "United Kingdom", "wales": "United Kingdom", "gb": "United Kingdom",
     "deutschland": "Germany", "de": "Germany", "italia": "Italy", "it": "Italy", "espana": "Spain", "es": "Spain", "schweiz": "Switzerland", "suisse": "Switzerland", "svizzera": "Switzerland", "ch": "Switzerland",
@@ -908,7 +909,11 @@ def derive_leads(db):
         if tw:
             last = tw[-1]
             db.update("Leads", l, "Reply received", eff[last["Activity ID"]] if last["Date"] or eff[last["Activity ID"]].year > 1900 else None)
-            db.update("Leads", l, "Reply summary", (str(last["Summary"] or "")[:SUMMARY_MAX] or None))
+            summ = str(last["Summary"] or "")
+            if summ.startswith(UNREVIEWED):           # stored by mailsync, not judged yet: say so instead of showing raw text
+                d = eff[last["Activity ID"]]
+                summ = f"New reply {d:%d/%m} - not reviewed yet" if d and d.year > 1900 else "New reply - not reviewed yet"
+            db.update("Leads", l, "Reply summary", summ[:SUMMARY_MAX] or None)
             if l["Stage"] == "To contact":            # they answered: it is a conversation now
                 db.update("Leads", l, "Stage", "In conversation")
         else:
@@ -1610,6 +1615,8 @@ def op_sync_thread(db, op, by, refs=None):
             prev_dir = x["dir"]
             continue
         summary = x["summary"] or (re.sub(r"\s+", " ", x["text"])[:180] + ("…" if len(x["text"]) > 180 else ""))
+        if op.get("unreviewed") and x["dir"] == "In":
+            summary = UNREVIEWED + summary
         ph = assigned.get(xi)
         if ph and ph in placeholders:
             placeholders.remove(ph)
@@ -1621,7 +1628,7 @@ def op_sync_thread(db, op, by, refs=None):
                 db.update("Activity", ph, "Contact ID", pid)
             if is_generic_summary(ph["Summary"]):
                 db.update("Activity", ph, "Summary", summary)
-            elif x["summary"]:
+            elif x["summary"] and not op.get("unreviewed"):          # a summary someone wrote is kept as it is
                 db.update("Activity", ph, "Summary", ph["Summary"] + " | " + summary)
             res["completed"].append(ph["Activity ID"])
         else:

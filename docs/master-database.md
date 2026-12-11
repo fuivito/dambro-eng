@@ -24,7 +24,7 @@ The Leads sheet is what people look at, filtered by mandate. It holds values onl
 | Stage | To contact, In conversation, On hold or Closed | the tool, from the messages; On hold and Closed through an outcome |
 | LinkedIn, InMail, Email | Yes when we have written to them on that channel, otherwise No. They show which channel is left to try | the tool, from the messages (a person may set Yes for outreach that is not recorded) |
 | Reply received | The date of their last reply, call or meeting | the tool |
-| Reply summary | One line on that last reply | the tool, from the activity summary |
+| Reply summary | One line on that last reply | the tool, from the activity summary. A reply stored by mailsync and not judged yet shows "New reply DD/MM - not reviewed yet" (its activity summary starts with `[not reviewed]`) |
 | Next action, Next action date | The next step, telegraphic, and when it is due. A follow-up in a conversation says which of our messages is unanswered ("Follow-up 1/2: Email (our 02/12 message unanswered)") | the tool, unless a person agreed a specific step |
 | Waiting on | Whose move it is: Us (they wrote last, or nothing sent yet), Them (we wrote last), Our client (an agreed step waits for S&M, CRTS, Olive Tree…). Blank when On hold or Closed. Sits between Next action and its date | the tool, from the messages and the wording of an agreed step ("Await…", "Wait for…", "Chase S&M…") |
 | Outcome | For leads On hold or Closed: one value from the list (below) | a person, with `set-lead`, `log` or `sync-thread` |

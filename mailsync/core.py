@@ -315,7 +315,8 @@ def build_ops(picked, bodies):
         g["messages"].append(msg)
     ops = []
     for (lead, conv), g in groups.items():
-        op = {"op": "sync-thread", "lead": lead, "channel": "Email", "thread_id": conv, "messages": g["messages"], "profile_unchanged": True}
+        op = {"op": "sync-thread", "lead": lead, "channel": "Email", "thread_id": conv, "messages": g["messages"], "profile_unchanged": True,
+              "unreviewed": True}
         if g["contact"]:
             op["contact"] = g["contact"]
         ops.append(op)

@@ -399,3 +399,29 @@ def test_a_refused_run_saves_nothing(master, monkeypatch):
     monkeypatch.setattr(guard, "check", lambda *a, **k: {"refuse": [{"sheet": "Activity", "what": "test"}], "review": []})
     rep = run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(5))]))
     assert rep["blocked"] and rep["saved"] is False and mdb.file_stamp(master) == before
+
+
+# ---------- replies stored by mailsync are marked as not reviewed
+
+def test_new_reply_shows_as_not_reviewed_on_the_lead(master):
+    run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(5), unique="Dear Anna, we act for a buyer."),
+                           msg("m2", "anna@acme-dental.de", [ME], ago(4), unique="Happy to talk next week.")]))
+    acts = rows(master)
+    assert acts[0]["Summary"].startswith("Dear Anna")                                   # our own message: no marker
+    assert acts[1]["Summary"] == mdb.UNREVIEWED + "Happy to talk next week."
+    lead = lead_of(master, "Acme Dental GmbH")
+    assert lead["Reply summary"] == f"New reply {core.to_uk(ago(4)):%d/%m} - not reviewed yet"
+
+
+def test_a_reply_already_summarised_by_a_person_keeps_its_summary(master):
+    lead = lead_of(master, "Acme Dental GmbH")
+    when = core.to_uk(ago(4))
+    db = mdb.Master(master)
+    mdb.run_ops(db, [{"op": "log", "lead": lead["Lead ID"], "type": "Reply", "channel": "Email", "direction": "In",
+                      "date": when.date().isoformat(), "summary": "Anna open to a call; wants the buyer's name first", "profile_unchanged": True}], "Alice")
+    db.save("Alice")
+    rep = run(master, FakeGraph([msg("m2", "anna@acme-dental.de", [ME], ago(4), unique="Happy to talk, but who is the buyer?")]))
+    assert rep["rows_completed"] == 1 and rep["safety"]["refused"] == []
+    a = rows(master)[0]
+    assert a["Summary"] == "Anna open to a call; wants the buyer's name first" and "who is the buyer" in a["Message"]
+    assert lead_of(master, "Acme Dental GmbH")["Reply summary"] == "Anna open to a call; wants the buyer's name first"
