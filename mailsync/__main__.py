@@ -8,10 +8,15 @@ Settings come from ~/.dambro/config.json, environment variables or flags:
 import argparse
 import os
 import sys
+import warnings
+from collections import OrderedDict
 
-from . import __version__
-from .core import SyncError, run
-from .graph import Auth, GraphClient, GraphError, load_config
+# macOS's built-in python3 is linked to LibreSSL; urllib3 warns about it on every run although HTTPS works.
+warnings.filterwarnings("ignore", message=".*urllib3 v2 only supports OpenSSL.*")
+
+from . import __version__  # noqa: E402
+from .core import SyncError, run  # noqa: E402
+from .graph import Auth, GraphClient, GraphError, load_config  # noqa: E402
 
 HOME = os.path.join(os.path.expanduser("~"), ".dambro")
 
@@ -50,6 +55,7 @@ def main(argv=None):
         sys.exit(f"Stopped: {e}")
     except Exception as e:                                  # the master tool's own refusals (DBError) and anything unexpected
         sys.exit(f"Stopped, nothing was saved: {e}")
+    print_matches(rep.get("messages") or [])
     print(f"\n{'DRY RUN - nothing saved. ' if a.dry_run else ''}{rep['rows_added']} messages added, {rep['rows_completed']} completed, "
           f"{rep['skipped']['already in the master']} already in the master.")
     if rep["leads_with_new_replies"]:
@@ -64,6 +70,23 @@ def main(argv=None):
         print(f"{len(rep['errors'])} conversations refused by the master tool (see the report).")
     print(f"Sync log: {rep['sync_log']}")
     print(f"Report: {rep.get('report_file')}")
+
+
+def print_matches(messages):
+    """One line per lead: messages in and out, and how the company was recognised (contact address or company domain)."""
+    by_lead = OrderedDict()
+    for m in messages:
+        g = by_lead.setdefault(m["lead"], {"company": m["company"], "In": 0, "Out": 0, "how": set(), "first": m["date"], "last": m["date"]})
+        g[m["direction"]] += 1
+        g["how"].add(m["matched_by"])
+        g["last"] = max(g["last"], m["date"])
+        g["first"] = min(g["first"], m["date"])
+    if not by_lead:
+        return
+    print(f"\nMessages to store, by lead ({len(by_lead)} leads):")
+    for lead, g in by_lead.items():
+        print(f"  {lead}  {(g['company'] or '')[:40]:<40}  {g['In']:>3} in {g['Out']:>3} out  {g['first'][:10]} to {g['last'][:10]}"
+              f"  by {'/'.join(sorted(g['how']))}")
 
 
 if __name__ == "__main__":

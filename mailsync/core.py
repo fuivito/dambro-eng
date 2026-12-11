@@ -203,20 +203,22 @@ def collect(client, index, me, owner, start, end, excluded_folders, report):
             report["skipped"]["internal or no counterpart"] += 1
             continue
         companies = OrderedDict()                   # company -> first contact found in it
+        matched = {}                                # company -> (counterpart address, "contact" or "domain")
         unknown, ambiguous_domain = [], []
+        tl = index.thread_lead.get(m.get("conversationId") or "")
+        thread_cid = index.db.lead[tl]["Company ID"] if tl else None
         for a in others:
             hits = index.companies_for(a)
+            if len({h[0] for h in hits}) > 1 and thread_cid in {h[0] for h in hits}:
+                hits = [h for h in hits if h[0] == thread_cid]     # the conversation is already filed under one of them
             if len(hits) > 1 and all(h[2] == "domain" for h in hits):
-                tl = index.thread_lead.get(m.get("conversationId") or "")
-                owner_cid = index.db.lead[tl]["Company ID"] if tl else None
-                if owner_cid in {h[0] for h in hits}:
-                    hits = [h for h in hits if h[0] == owner_cid]
-                else:
-                    ambiguous_domain.append(a)
-                    continue
+                ambiguous_domain.append(a)
+                continue
             for cid, pid, how in hits:
                 if companies.get(cid) is None:
                     companies[cid] = pid
+                if cid not in matched or (how == "contact" and matched[cid][1] == "domain"):
+                    matched[cid] = (a, how)
                 if how == "domain":
                     unknown.append((cid, a))
         if not companies:
@@ -243,8 +245,20 @@ def collect(client, index, me, owner, start, end, excluded_folders, report):
                 if c2 == cid:
                     report["new_addresses"].setdefault(a, {"company": cid, "company_name": index.db.name_of(cid), "lead": lead["Lead ID"]})
             picked.append({"lead": lead["Lead ID"], "contact": pid, "id": m["id"], "sid": sid, "conversation": m.get("conversationId"),
-                           "direction": direction, "when": when, "subject": (m.get("subject") or "").strip() or None})
+                           "direction": direction, "when": when, "subject": (m.get("subject") or "").strip() or None,
+                           "address": matched[cid][0], "matched_by": matched[cid][1], "lead_choice": why})
     return picked
+
+
+def describe(picked, db):
+    """The messages a run stores, one line each, for reviewing what matched and how (report and terminal)."""
+    out = []
+    for p in sorted(picked, key=lambda p: (db.lead[p["lead"]]["Company"] or "", p["when"])):
+        l = db.lead[p["lead"]]
+        out.append({"lead": p["lead"], "company": l["Company"], "mandate": l["Mandate"], "owner": l["Owner"], "stage": l["Stage"],
+                    "direction": p["direction"], "date": p["when"].strftime("%Y-%m-%d %H:%M"), "subject": p["subject"],
+                    "address": p["address"], "matched_by": p["matched_by"], "contact": p["contact"], "lead_choice": p["lead_choice"]})
+    return out
 
 
 def build_ops(picked, bodies):
@@ -321,12 +335,14 @@ def run(master, client, owner, by=None, since=None, mandate=None, dry_run=False,
               "ambiguous": [], "new_addresses": {}, "errors": []}
     picked = collect(client, index, me, owner, start, end, client.excluded_folder_ids(), report)
     report["matched"] = len(picked)
+    report["messages"] = describe(picked, db)
     log(f"{report['scanned']} messages scanned, {len(picked)} to store")
     bodies = client.get_bodies([p["id"] for p in picked]) if picked else {}
     ops = build_ops(picked, bodies)
     db, results, errors = apply_ops(master, ops, by) if ops else (db, {}, [])
     report["errors"] = errors
-    added = [a for r in results.values() for a in r.get("added", [])]
+    report["skipped"]["already in the master"] += sum(r.get("already_recorded", 0) for r in results.values())
+    added =[a for r in results.values() for a in r.get("added", [])]
     completed = [a for r in results.values() for a in r.get("completed", [])]
     acts = {a["Activity ID"]: a for a in db.rows["Activity"]}
     replies = OrderedDict()

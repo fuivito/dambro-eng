@@ -19,7 +19,13 @@ anything. The only file it changes is the master, through the master's own tool,
 6. Marks the mailbox as checked in the Sync log and writes a report to `~/.dambro/reports/`.
 
 It lists, without storing anything for them: messages where the lead is unclear (a company with several open leads
-owned by others), and new addresses at known companies (people not yet in Contacts).
+owned by others, or a domain shared by several companies of a group), and new addresses at known companies (people not
+yet in Contacts). A person who is a contact at two companies (a group and its subsidiary) follows the conversation if it
+is already filed under one of them; otherwise the message is stored for both.
+
+The report (`~/.dambro/reports/mailsync-YYYYMMDD-HHMM[-dry].json`) lists every message stored, with its lead, the address
+it was recognised by and whether that was a known contact or only the company's domain, so a dry run can be reviewed
+before the real one. The terminal shows the same, one line per lead.
 
 ## One-off setup by the Microsoft 365 administrator (about 15 minutes)
 
@@ -39,7 +45,7 @@ No client secret or certificate is needed. One registration serves everyone; eac
 1. Unzip `mailsync.zip` from the shared tools folder, e.g. into `~/dambro-mailsync`. Open Terminal there:
    `cd ~/dambro-mailsync/mailsync-tool`
 2. Install the libraries (once): `python3 -m pip install --user -r requirements.txt`
-   (If macOS offers to install the developer tools for `python3`, accept.)
+   (If macOS offers to install the developer tools for `python3`, accept. The built-in Python 3.9 is enough.)
 3. Create `~/.dambro/config.json` with the two IDs from the administrator, the master's path and your owner name:
    ```json
    {"client_id": "…", "tenant_id": "…",

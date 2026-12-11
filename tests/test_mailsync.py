@@ -194,3 +194,59 @@ def test_client_folders_are_read_and_new_mail_arrives_by_update(master):
     msgs.append(msg("m2", "anna@acme-dental.de", [ME], ago(0, 1), parentFolderId="folder-clients-acme", unique="Yes, let's talk."))
     rep = core.run(master, FakeGraph(msgs), "Alice", log=lambda *a: None)            # later run: only what is new
     assert rep["rows_added"] == 1 and [a["Direction"] for a in rows(master)] == ["Out", "In"]
+
+
+def test_report_lists_each_message_and_how_it_matched(master):
+    rep = run(master, FakeGraph([
+        msg("m1", ME, ["anna@acme-dental.de"], ago(5), subject="Intro"),
+        msg("m2", "newperson@acme-dental.de", [ME], ago(4), subject="RE: Intro"),
+    ]), dry_run=True)
+    by = {m["subject"]: m for m in rep["messages"]}
+    assert by["Intro"]["matched_by"] == "contact" and by["Intro"]["direction"] == "Out" and by["Intro"]["address"] == "anna@acme-dental.de"
+    assert by["RE: Intro"]["matched_by"] == "domain" and by["RE: Intro"]["contact"] is None
+    assert by["Intro"]["company"] == "Acme Dental GmbH" and by["Intro"]["lead_choice"]
+
+
+def test_person_at_two_companies_follows_the_known_thread(master):
+    db = mdb.Master(master)
+    beta = next(c for c in db.rows["Companies"] if c["Company name"] == "Beta Implants SL")
+    db.append("Contacts", {"Company ID": beta["Company ID"], "Name": "Anna Again", "Email": "anna@acme-dental.de"})   # same person filed at both
+    db.save("Alice")
+    acme = lead_of(master, "Acme Dental GmbH")
+    db = mdb.Master(master)
+    when = core.to_uk(ago(6))
+    mdb.run_ops(db, [{"op": "sync-thread", "lead": acme["Lead ID"], "channel": "Email", "thread_id": "a-thread", "profile_unchanged": True,
+                      "messages": [{"direction": "Out", "date": when.date().isoformat(), "time": when.strftime("%H:%M"), "text": "Opening email"}]}], "Alice")
+    db.save("Alice")
+    rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(2), conv="a-thread")]))
+    assert rep["rows_added"] == 1 and rows(master)[-1]["Lead ID"] == acme["Lead ID"]
+
+
+def test_first_pass_finishes_a_backfill_left_in_progress(master):
+    db = mdb.Master(master)
+    started = (core.to_uk(ago(2))).strftime("%Y-%m-%d %H:%M")
+    mdb.run_ops(db, [{"op": "mark-checked", "inbox": "Outlook", "account": ME, "mode": "Backfill in progress", "up_to": started,
+                      "reached": core.to_uk(ago(4)).date().isoformat()}], "Alice")
+    db.save("Alice")
+    with pytest.raises(core.SyncError, match="in progress"):
+        core.run(master, FakeGraph([]), "Alice", log=lambda *a: None)
+    rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(10)), msg("m2", "anna@acme-dental.de", [ME], ago(0, 1), conv="c2")]))
+    assert rep["first_pass"] and rep["rows_added"] == 2
+    log = rows(master, "Sync log")
+    assert len(log) == 1 and log[0]["Mode"] == "Update" and str(log[0]["Checked up to"]) > started
+    assert str(log[0]["Backfill reached"]) == (NOW - datetime.timedelta(days=30)).date().isoformat()
+
+
+def test_since_on_a_finished_backfill_rereads_history_without_duplicates(master):
+    lead = lead_of(master, "Acme Dental GmbH")
+    when = core.to_uk(ago(8))
+    db = mdb.Master(master)
+    mdb.run_ops(db, [{"op": "sync-thread", "lead": lead["Lead ID"], "channel": "Email", "profile_unchanged": True,
+                      "messages": [{"direction": "In", "date": when.date().isoformat(), "time": when.strftime("%H:%M"), "text": "Stored by an earlier pass",
+                                    "source_id": "AAMkAD-graph-id"}]}], "Alice")
+    mdb.run_ops(db, [{"op": "mark-checked", "inbox": "Outlook", "account": ME, "mode": "Backfill", "up_to": core.to_uk(ago(3)).strftime("%Y-%m-%d %H:%M"),
+                      "reached": core.to_uk(ago(20)).date().isoformat()}], "Alice")
+    db.save("Alice")
+    rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(8)), msg("m2", ME, ["anna@acme-dental.de"], ago(7), conv="c3")]))
+    assert not rep["first_pass"] and rep["rows_added"] == 1 and rep["skipped"]["already in the master"] == 1
+    assert rows(master, "Sync log")[0]["Mode"] == "Update"
