@@ -400,7 +400,14 @@ def run(master, client, owner, by=None, since=None, mandate=None, dry_run=False,
     else:
         mark_checked(db, me, start, end, first_pass, by)
         report["sync_log"] = f"{INBOX} for {me} checked up to {end:%Y-%m-%d %H:%M}"
-    if dry_run:
+    # safety check: compare with a fresh read of the master; a refusal saves nothing
+    from .guard import check as safety_check
+    if db.changes:
+        mdb.derive_leads(db)                          # what save() would derive, so the check sees the final lead values
+    g = safety_check(mdb.Master(master), db, INBOX, me)
+    report["safety"] = {"refused": g["refuse"], "lead_changes": g["review"]}
+    report["blocked"] = bool(g["refuse"])
+    if dry_run or report["blocked"]:
         report["saved"] = False
     else:
         res = db.save(by)
@@ -412,7 +419,7 @@ def run(master, client, owner, by=None, since=None, mandate=None, dry_run=False,
         report["preview_file"] = pv.write(os.path.join(report_dir, f"mailsync-{end:%Y%m%d-%H%M}-preview.xlsx"), before_leads, db, added, completed, report)
     if report_dir:
         os.makedirs(report_dir, exist_ok=True)
-        path = os.path.join(report_dir, f"mailsync-{end:%Y%m%d-%H%M}{'-dry' if dry_run else ''}.json")
+        path = os.path.join(report_dir, f"mailsync-{end:%Y%m%d-%H%M}{'-dry' if dry_run else ('-blocked' if report['blocked'] else '')}.json")
         with open(path, "w") as fh:
             json.dump(report, fh, indent=1, default=str, ensure_ascii=False)
         report["report_file"] = path

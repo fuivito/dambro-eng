@@ -57,6 +57,18 @@ def main(argv=None):
     except Exception as e:                                  # the master tool's own refusals (DBError) and anything unexpected
         sys.exit(f"Stopped, nothing was saved: {e}")
     print_matches(rep.get("messages") or [])
+    safety = rep.get("safety") or {}
+    if rep.get("blocked"):
+        print(f"\nSAFETY CHECK FAILED - nothing was saved. {len(safety['refused'])} problems, listed in the report:")
+        for x in safety["refused"][:10]:
+            print(f"  {x.get('sheet')} {x.get('row', '')}: {x['what']} {x.get('columns', x.get('rows', ''))}")
+    else:
+        print(f"\nSafety check passed: no existing row removed, nothing already filled in overwritten.")
+    flagged = [x for x in safety.get("lead_changes", []) if x.get("note")]
+    if flagged:
+        print(f"{len(flagged)} lead changes to look at:")
+        for x in flagged:
+            print(f"  {x['lead']} {x['company']}: {x['field']} '{x['before']}' -> '{x['after']}' ({x['note']})")
     print(f"\n{'DRY RUN - nothing saved. ' if rep['dry_run'] else ''}{rep['rows_added']} messages added, {rep['rows_completed']} completed, "
           f"{rep['skipped']['already in the master']} already in the master.")
     if rep["leads_with_new_replies"]:
@@ -73,10 +85,12 @@ def main(argv=None):
             print(f"  {a}  ({x['company_name']}, {x['messages']} messages, first {x['first_date']})")
     if rep["errors"]:
         print(f"{len(rep['errors'])} conversations refused by the master tool (see the report).")
-    print(f"Sync log: {rep['sync_log']}")
+    print(f"Sync log: {rep['sync_log']}{' (not saved)' if not rep['saved'] else ''}")
     print(f"Report: {rep.get('report_file')}")
     if rep.get("preview_file"):
         print(f"Preview spreadsheet: {rep['preview_file']}")
+    if rep.get("blocked"):
+        sys.exit(1)
 
 
 def print_matches(messages):

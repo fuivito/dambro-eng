@@ -19,7 +19,18 @@ anything. The only file it changes is the master, through the master's own tool,
 4. Skips messages the master already holds (same message ID, or same lead, direction and day within 15 minutes).
 5. Downloads the text of the rest, cuts quoted history, signatures and disclaimers, and stores each message as its
    own row (UK time), grouped by conversation. A reply moves a lead to In conversation as usual.
-6. Marks the mailbox as checked in the Sync log and writes a report to `~/.dambro/reports/`.
+6. Runs the safety check (below), marks the mailbox as checked in the Sync log and writes a report to `~/.dambro/reports/`.
+
+## The safety check
+
+Before saving, every run (dry runs and previews too) compares the master about to be written with a fresh read of the
+file. mailsync may only add messages, fill in the empty fields of messages already recorded, update the lead fields
+the master tool derives from messages, move a contact forward (Not contacted, Contacted, Replied) and mark its own
+mailbox in the Sync log. If any row would disappear, a company or another contact field would change, a lead's company,
+mandate, owner or fit would change, text already stored would be overwritten, or another inbox's Sync log row would
+change, the run saves nothing and prints SAFETY CHECK FAILED with the details. The master tool adds its own guards on
+top: it refuses a master open in Excel or changed on disk during the run, keeps a backup of every save in `backups/`,
+and re-reads what it wrote before replacing the file.
 
 It lists, without storing anything for them: messages where the lead is unclear (a company with several open leads
 owned by others, or a domain shared by several companies of a group), and new addresses at known companies (people not

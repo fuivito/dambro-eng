@@ -72,6 +72,14 @@ def write(path, before_leads, db, added, completed, report):
               for a, x in report["domain_not_contacted"].items()]
     nrows += [["Stored, but the address is not a contact yet", a, x["company_name"], None, None, x["lead"]]
               for a, x in report["new_addresses"].items()]
+    safety = report.get("safety") or {"refused": [], "lead_changes": []}
+    srows = [["REFUSED: nothing would be saved", x.get("sheet"), x.get("row") or ", ".join(x.get("rows") or []), x["what"],
+              ", ".join(x.get("columns") or []), str(x.get("before") or ""), str(x.get("after") or "")] for x in safety["refused"]]
+    srows += [["Lead change to look at", "Leads", x["lead"], x["note"], x["field"], x["before"], x["after"]]
+              for x in safety["lead_changes"] if x.get("note")]
+    if not srows:
+        srows = [["Passed", None, None, "No existing row removed, nothing already filled in overwritten, no flagged lead change", None, None, None]]
+    _sheet(wb, "Safety check", ["Result", "Sheet", "Row", "What", "Columns", "Before", "After"], srows)
     _sheet(wb, "Not stored or to check", ["Reason", "Address", "Company", "Date", "Subject", "Note"], nrows)
     wb.save(path)
     return path

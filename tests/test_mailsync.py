@@ -298,7 +298,8 @@ def test_preview_writes_a_spreadsheet_and_leaves_the_master_alone(master, tmp_pa
     ]), preview=True, report_dir=str(tmp_path / "reports"))
     assert rep["saved"] is False and mdb.file_stamp(master) == before
     wb = load_workbook(rep["preview_file"])
-    assert wb.sheetnames == ["Summary", "Activity", "Leads changed", "Not stored or to check"]
+    assert wb.sheetnames == ["Summary", "Activity", "Leads changed", "Safety check", "Not stored or to check"]
+    assert list(wb["Safety check"].values)[1][0] == "Passed"
     acts = list(wb["Activity"].values)
     head = acts[0]
     assert head[0] == "Change" and "Message" in head and "Row check" not in head
@@ -335,3 +336,66 @@ def test_a_genuinely_new_message_clears_the_agreed_step(master):
     rep = run(master, FakeGraph([msg("m1", "anna@acme-dental.de", [ME], ago(0, 1), conv="agreed", unique="Sorry, need to move our call.")]))
     assert rep["rows_added"] == 1
     assert mdb.Master(master).lead[lid]["Next action"] != "Call Anna Thursday"
+
+
+# ---------- the safety check
+
+from mailsync import guard  # noqa: E402
+
+
+def test_safety_check_passes_a_normal_run(master):
+    rep = run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(5)), msg("m2", "anna@acme-dental.de", [ME], ago(4))]))
+    assert rep["saved"] and not rep["blocked"] and rep["safety"]["refused"] == []
+
+
+def _changed(path, edit):
+    before, after = mdb.Master(path), mdb.Master(path)
+    edit(after)
+    return guard.check(before, after, "Outlook", ME)["refuse"]
+
+
+def test_safety_check_refuses_a_row_that_disappears(master):
+    run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(5))]))
+    r = _changed(master, lambda db: db.rows["Activity"].pop())
+    assert r and "disappear" in r[0]["what"]
+
+
+def test_safety_check_refuses_overwriting_a_stored_message(master):
+    run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(5), unique="Original text")]))
+    r = _changed(master, lambda db: db.rows["Activity"][0].update({"Message": "Something else"}))
+    assert r and r[0]["columns"] == ["Message"]
+
+
+def test_safety_check_refuses_changing_a_manual_contact_status_or_a_company(master):
+    def edit(db):
+        db.rows["Contacts"][0].update({"Status": "Do not contact"})
+    before, after = mdb.Master(master), mdb.Master(master)
+    edit(before)                                         # a person had set "Do not contact"
+    after.rows["Contacts"][0].update({"Status": "Replied"})
+    assert guard.check(before, after, "Outlook", ME)["refuse"][0]["columns"] == ["Status"]
+    r = _changed(master, lambda db: db.rows["Companies"][0].update({"Website": "https://other.example"}))
+    assert r and r[0]["sheet"] == "Companies"
+    r = _changed(master, lambda db: db.rows["Leads"][0].update({"Owner": "Bob"}))
+    assert r and r[0]["columns"] == ["Owner"]
+
+
+def test_safety_check_allows_forward_contact_status_and_filling_blanks(master):
+    def edit(db):
+        db.rows["Contacts"][0].update({"Status": "Replied", "Contacted via": "Email"})
+    assert _changed(master, edit) == []
+
+
+def test_safety_check_refuses_touching_another_inbox(master):
+    db = mdb.Master(master)
+    mdb.run_ops(db, [{"op": "mark-checked", "inbox": "LinkedIn", "account": "Alice", "mode": "Update only",
+                      "up_to": core.to_uk(ago(1)).strftime("%Y-%m-%d %H:%M")}], "Alice")
+    db.save("Alice")
+    r = _changed(master, lambda db: db.rows["Sync log"][0].update({"Notes": "changed"}))
+    assert r and "another inbox" in r[0]["what"]
+
+
+def test_a_refused_run_saves_nothing(master, monkeypatch):
+    before = mdb.file_stamp(master)
+    monkeypatch.setattr(guard, "check", lambda *a, **k: {"refuse": [{"sheet": "Activity", "what": "test"}], "review": []})
+    rep = run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(5))]))
+    assert rep["blocked"] and rep["saved"] is False and mdb.file_stamp(master) == before
