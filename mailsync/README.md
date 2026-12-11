@@ -77,6 +77,7 @@ Close the master in Excel first (the run refuses an open master) and let OneDriv
 ```
 python3 -m mailsync run --since 2025-06-01 --dry-run   # first time: see what would be stored, nothing is written
 python3 -m mailsync run --since 2025-06-01 --preview   # the same, plus a spreadsheet of the exact rows and lead changes, in ~/.dambro/reports
+python3 -m mailsync run --since 2025-06-01 --hand-to-claude   # fill the history once, then leave new mail to Claude's reply review
 python3 -m mailsync run --since 2025-06-01             # first pass: the whole history back to that date
 python3 -m mailsync run                                # every day after: only what is new since the last run
 python3 -m mailsync run --mandate "Dental buy-side (S&M)"   # only one mandate's leads (the inbox is not marked checked)

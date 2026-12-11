@@ -477,3 +477,10 @@ def test_clean_body_keeps_a_long_message_after_a_thanks():
 
 def test_clean_body_keeps_a_sign_off_word_inside_a_sentence():
     assert clean_body("Hi Enrico,\nThanks for the call. Best regards to the team.\nAnna") .endswith("Anna")
+
+
+def test_hand_to_claude_leaves_the_mailbox_to_reply_review(master):
+    rep = run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(5))]), hand_to_claude=True)
+    assert rep["saved"]
+    log = rows(master, "Sync log")[0]
+    assert log["By"] == "Alice" and log["Mode"] == "Update"            # a person's name: the skill reads new mail in a chat

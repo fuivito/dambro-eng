@@ -31,6 +31,8 @@ mailsync is a script that runs on each person's Mac and copies the email exchang
 
 A mailbox without a mailsync row (`by` is a person's name, or there is no Outlook row) is read as described in the rest of this procedure.
 
+**Replies left by a one-off mailsync run.** mailsync can fill a mailbox's history once and hand it back (`--hand-to-claude`): the Outlook row then has the person's name in `by` and is read in the chat from its checkpoint like any other. The replies that run stored still carry `[not reviewed]`. So at the start of every Reply Review, whoever's mailbox it is, run `unreviewed --person "<the person running it>"` and judge what it lists as in "Judge what it stored" above, a batch of about 10 leads per chat (`--limit 10`); then read the inboxes.
+
 ## Two modes
 
 Run `last-checked --account "<the person running it>"` first. An Outlook mailbox whose row has `by` "mailsync" is not read at all: go to section "Mail kept by mailsync" for it. For each inbox (LinkedIn, Sales Navigator, Outlook) it says whether the first pass has not started, is in progress (and how far back it has got), or is finished, and then where the next update starts.

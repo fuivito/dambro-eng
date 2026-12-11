@@ -1,7 +1,7 @@
 #!/bin/bash
-# PARKED (11/12/2026): not shared or in use. Kept for when mailsync is rolled out to Enrico with a scheduled run.
-# Dambro mailsync: set up on a Mac and run the first full pass of the mailbox.
-# Run it from Terminal:  bash <the shared folder>/tools/setup-mac.command
+# Dambro mailsync: set up on a Mac and copy the whole history of the mailbox's lead email into the master, once.
+# Afterwards the mailbox is handed back to Claude: the person's usual reply review reads only new mail, in the chat.
+# Run it from Terminal:  bash <the shared folder>/tools/setup-mailsync-mac.command
 # It can be run again safely: it reinstalls the tool, keeps the config and the sign-in, and updates the master.
 # Nothing is ever sent, moved or deleted in Outlook: mailsync only reads mail (Mail.Read) and writes the master.
 
@@ -70,10 +70,11 @@ python3 -m mailsync login || stop "Sign-in did not complete. Run this again to r
 say "Ready to copy your lead email into the master (read only; nothing in Outlook is changed)."
 echo "Close the master database in Excel on every computer and wait for OneDrive to finish syncing."
 read -r -p "Press Enter when the master is closed... " _
-python3 -m mailsync run --since "$SINCE"
+python3 -m mailsync run --since "$SINCE" --hand-to-claude
 STATUS=$?
 if [ $STATUS -eq 0 ]; then
-  say "Done. Tell Vittorio it has run: he checks the master and the report in ~/.dambro/reports."
+  say "Done. Your email history is in the master. From now on, ask Claude as usual to go through your emails: it reads only the new ones."
+  echo "Tell Vittorio it has run: he checks the master."
 else
   stop "mailsync stopped without saving (see the message above). Nothing was written to the master. Send Vittorio the output above."
 fi

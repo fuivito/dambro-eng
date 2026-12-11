@@ -34,13 +34,15 @@ def main(argv=None):
     r.add_argument("--mandate", help="store only email for leads of this mandate (the inbox is then not marked as checked)")
     r.add_argument("--dry-run", action="store_true", help="show what would be stored, write nothing")
     r.add_argument("--preview", action="store_true", help="a dry run that also writes a spreadsheet of the rows it would store, in ~/.dambro/reports")
+    r.add_argument("--hand-to-claude", action="store_true",
+                   help="after this run, Claude's reply review reads this mailbox's new mail in a chat (no daily mailsync runs needed)")
     a = ap.parse_args(argv)
     cfg = load_config(a.config)
     for k in ("client_id", "tenant_id"):
         if not cfg.get(k):
             sys.exit(f"Missing {k}: put it in {a.config} or set DAMBRO_{k.upper()}. See mailsync/README.md.")
-    auth = Auth(cfg["client_id"], cfg["tenant_id"], os.path.join(HOME, "msal_cache.json"))
     try:
+        auth = Auth(cfg["client_id"], cfg["tenant_id"], os.path.join(HOME, "msal_cache.json"))    # contacts Microsoft
         if a.cmd == "login":
             auth.token(interactive=True)
             me = GraphClient(lambda: auth.token(interactive=False)).me()
@@ -50,11 +52,13 @@ def main(argv=None):
         if not master or not owner:
             sys.exit("Give --master and --owner (or put them in the config file).")
         client = GraphClient(lambda: auth.token(interactive=False))
-        rep = run(master, client, owner, since=a.since, mandate=a.mandate, dry_run=a.dry_run, preview=a.preview,
+        rep = run(master, client, owner, since=a.since, mandate=a.mandate, dry_run=a.dry_run, preview=a.preview, hand_to_claude=a.hand_to_claude,
                   internal_domains=cfg.get("internal_domains") or ("dambrolimited.com",), report_dir=os.path.join(HOME, "reports"))
     except (SyncError, GraphError) as e:
         sys.exit(f"Stopped: {e}")
     except Exception as e:                                  # the master tool's own refusals (DBError) and anything unexpected
+        if type(e).__module__.startswith(("requests", "urllib3")) or isinstance(e, (ConnectionError, TimeoutError)):
+            sys.exit("Stopped, nothing was saved: Microsoft could not be reached. Check the internet connection (and any VPN), then run it again.")
         sys.exit(f"Stopped, nothing was saved: {e}")
     print_matches(rep.get("messages") or [])
     safety = rep.get("safety") or {}

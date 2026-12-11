@@ -344,21 +344,24 @@ def apply_ops(path, ops, by):
         errors.append({"lead": ops[failed[0]].get("lead"), "error": failed[1]})
 
 
-def mark_checked(db, account, start, end, first_pass, by):
-    """Mark the mailbox checked. An existing note (a person's or an earlier pass's) is kept; a new row is noted 'mailsync'."""
+def mark_checked(db, account, start, end, first_pass, by, hand_to_claude=False):
+    """Mark the mailbox checked. An existing note (a person's or an earlier pass's) is kept; a new row is noted 'mailsync'.
+    The row's By is "mailsync" (the skill then never reads this mailbox in a chat) unless hand_to_claude: then it is the
+    person's name, and Claude's reply review reads the new mail in a chat from this checkpoint on."""
+    who = by if hand_to_claude else NOTE
     stamp = end.strftime("%Y-%m-%d %H:%M")
     row = sync_row(db, account)
     note = {} if row and row.get("Notes") else {"notes": NOTE}
     ops = []
     if first_pass:
         ops.append({"op": "mark-checked", "inbox": INBOX, "account": account, "mode": "Backfill", "up_to": stamp,
-                    "reached": start.date().isoformat(), "force": bool(row), "by": NOTE, **note})
-    ops.append({"op": "mark-checked", "inbox": INBOX, "account": account, "mode": "Update", "up_to": stamp, "by": NOTE, **note})
+                    "reached": start.date().isoformat(), "force": bool(row), "by": who, **note})
+    ops.append({"op": "mark-checked", "inbox": INBOX, "account": account, "mode": "Update", "up_to": stamp, "by": who, **note})
     return mdb.run_ops(db, ops, by)
 
 
 def run(master, client, owner, by=None, since=None, mandate=None, dry_run=False, internal_domains=("dambrolimited.com",),
-        now=None, report_dir=None, log=print, preview=False):
+        now=None, report_dir=None, log=print, preview=False, hand_to_claude=False):
     """preview=True: a dry run that also writes a spreadsheet of the rows it would store (to report_dir)."""
     by = by or owner
     dry_run = dry_run or preview
@@ -401,7 +404,7 @@ def run(master, client, owner, by=None, since=None, mandate=None, dry_run=False,
     if mandate:
         report["sync_log"] = "not marked: a run limited to one mandate does not check the whole inbox"
     else:
-        mark_checked(db, me, start, end, first_pass, by)
+        mark_checked(db, me, start, end, first_pass, by, hand_to_claude)
         report["sync_log"] = f"{INBOX} for {me} checked up to {end:%Y-%m-%d %H:%M}"
     # safety check: compare with a fresh read of the master; a refusal saves nothing
     from .guard import check as safety_check
