@@ -63,6 +63,8 @@ def check(before, after, inbox, account):
             elif sheet == "Sync log":
                 if k != (inbox, account.lower()):
                     refuse.append({"sheet": sheet, "row": rid, "what": "another inbox's row changed", "columns": cols})
+                elif "Notes" in cols and _v(o.get("Notes")):
+                    refuse.append({"sheet": sheet, "row": rid, "what": "existing note would be overwritten", "columns": ["Notes"]})
             elif sheet == "Leads":
                 fixed = [c for c in cols if c in LEAD_FIXED]
                 if fixed:
@@ -81,7 +83,7 @@ def check(before, after, inbox, account):
                     was, now = _v(o.get(c)), _v(n.get(c))
                     if not was:
                         continue                                    # an empty field filled in: allowed
-                    if c == "Summary" and (now.startswith(was) or mdb.is_generic_summary(was)):
+                    if c == "Summary" and (now.startswith(was) or mdb.is_generic_summary(was, strict=True)):
                         continue                                    # a generic summary replaced, or more added after it
                     if c in ("Date", "Date exact?") and _v(o.get("Date exact?")) != "Yes":
                         continue                                    # an estimated date made exact

@@ -1490,9 +1490,12 @@ GENERIC_SUMMARY = re.compile(r"^(contacted|linkedin outreach|email outreach|outr
                              r"follow-up sent|message sent|replied|reply received|inmail)\b", re.I)
 
 
-def is_generic_summary(text):
-    """A placeholder summary that says only that something was sent or received (written by an import or a tracker), not what."""
+def is_generic_summary(text, strict=False):
+    """A placeholder summary that says only that something was sent or received (written by an import or a tracker), not what.
+    strict: only an empty summary or one of the stock phrases; a short summary someone wrote ("Enrico sent the NDA") is kept."""
     t = str(text or "").strip()
+    if strict:
+        return not t or bool(GENERIC_SUMMARY.fullmatch(t.rstrip(".")) or re.fullmatch(r"(?i)e-?mail( (in|out|sent|received))?", t))
     return not t or bool(GENERIC_SUMMARY.match(t)) or len(t.split()) <= 5
 
 
@@ -1626,7 +1629,7 @@ def op_sync_thread(db, op, by, refs=None):
                     db.update("Activity", ph, h, v)
             if pid and not ph["Contact ID"]:
                 db.update("Activity", ph, "Contact ID", pid)
-            if is_generic_summary(ph["Summary"]):
+            if is_generic_summary(ph["Summary"], strict=bool(op.get("unreviewed"))):
                 db.update("Activity", ph, "Summary", summary)
             elif x["summary"] and not op.get("unreviewed"):          # a summary someone wrote is kept as it is
                 db.update("Activity", ph, "Summary", ph["Summary"] + " | " + summary)

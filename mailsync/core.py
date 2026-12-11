@@ -345,13 +345,15 @@ def apply_ops(path, ops, by):
 
 
 def mark_checked(db, account, start, end, first_pass, by):
+    """Mark the mailbox checked. An existing note (a person's or an earlier pass's) is kept; a new row is noted 'mailsync'."""
     stamp = end.strftime("%Y-%m-%d %H:%M")
+    row = sync_row(db, account)
+    note = {} if row and row.get("Notes") else {"notes": NOTE}
     ops = []
     if first_pass:
-        row = sync_row(db, account)
         ops.append({"op": "mark-checked", "inbox": INBOX, "account": account, "mode": "Backfill", "up_to": stamp,
-                    "reached": start.date().isoformat(), "notes": NOTE, "force": bool(row)})
-    ops.append({"op": "mark-checked", "inbox": INBOX, "account": account, "mode": "Update", "up_to": stamp, "notes": NOTE})
+                    "reached": start.date().isoformat(), "force": bool(row), **note})
+    ops.append({"op": "mark-checked", "inbox": INBOX, "account": account, "mode": "Update", "up_to": stamp, **note})
     return mdb.run_ops(db, ops, by)
 
 

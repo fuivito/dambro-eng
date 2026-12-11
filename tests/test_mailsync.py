@@ -425,3 +425,38 @@ def test_a_reply_already_summarised_by_a_person_keeps_its_summary(master):
     a = rows(master)[0]
     assert a["Summary"] == "Anna open to a call; wants the buyer's name first" and "who is the buyer" in a["Message"]
     assert lead_of(master, "Acme Dental GmbH")["Reply summary"] == "Anna open to a call; wants the buyer's name first"
+
+
+def test_a_short_summary_someone_wrote_is_never_replaced(master):
+    lead = lead_of(master, "Acme Dental GmbH")
+    when = core.to_uk(ago(5))
+    db = mdb.Master(master)
+    mdb.run_ops(db, [{"op": "log", "lead": lead["Lead ID"], "type": "Message", "channel": "Email", "direction": "Out",
+                      "date": when.date().isoformat(), "summary": "Enrico sent the NDA"}], "Alice")
+    db.save("Alice")
+    rep = run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(5), unique="Hi Anna, please find the NDA attached.")]))
+    assert rep["rows_completed"] == 1 and rep["safety"]["refused"] == []
+    a = rows(master)[0]
+    assert a["Summary"] == "Enrico sent the NDA" and a["Message"].startswith("Hi Anna")
+
+
+def test_a_stock_placeholder_summary_is_replaced(master):
+    lead = lead_of(master, "Acme Dental GmbH")
+    when = core.to_uk(ago(5))
+    db = mdb.Master(master)
+    mdb.run_ops(db, [{"op": "log", "lead": lead["Lead ID"], "type": "Message", "channel": "Email", "direction": "Out",
+                      "date": when.date().isoformat(), "summary": "Email sent"}], "Alice")
+    db.save("Alice")
+    run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(5), unique="Hi Anna, please find the NDA attached.")]))
+    assert rows(master)[0]["Summary"].startswith("Hi Anna")
+
+
+def test_an_existing_sync_log_note_is_kept(master):
+    db = mdb.Master(master)
+    mdb.run_ops(db, [{"op": "mark-checked", "inbox": "Outlook", "account": ME, "mode": "Backfill", "notes": "First pass by hand: 217 messages",
+                      "up_to": core.to_uk(ago(3)).strftime("%Y-%m-%d %H:%M"), "reached": core.to_uk(ago(20)).date().isoformat()}], "Alice")
+    db.save("Alice")
+    rep = run(master, FakeGraph([msg("m1", ME, ["anna@acme-dental.de"], ago(1))]))
+    assert rep["saved"]
+    log = rows(master, "Sync log")[0]
+    assert log["Notes"] == "First pass by hand: 217 messages" and log["Mode"] == "Update"
