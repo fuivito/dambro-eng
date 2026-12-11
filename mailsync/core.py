@@ -352,8 +352,8 @@ def mark_checked(db, account, start, end, first_pass, by):
     ops = []
     if first_pass:
         ops.append({"op": "mark-checked", "inbox": INBOX, "account": account, "mode": "Backfill", "up_to": stamp,
-                    "reached": start.date().isoformat(), "force": bool(row), **note})
-    ops.append({"op": "mark-checked", "inbox": INBOX, "account": account, "mode": "Update", "up_to": stamp, **note})
+                    "reached": start.date().isoformat(), "force": bool(row), "by": NOTE, **note})
+    ops.append({"op": "mark-checked", "inbox": INBOX, "account": account, "mode": "Update", "up_to": stamp, "by": NOTE, **note})
     return mdb.run_ops(db, ops, by)
 
 

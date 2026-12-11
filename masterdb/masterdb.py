@@ -9,6 +9,7 @@ Read commands (print JSON, change nothing):
   check       MASTER                          integrity report; exit code 1 if errors
   queue       MASTER --mandate M [--stage "To contact"] [--include-contacted] [--fit Fit] [--limit N]
   profiles-due MASTER [--mandate M] [--owner NAME] [--limit N]   companies whose profile is missing or older than their latest reply
+  unreviewed  MASTER [--mandate M] [--owner NAME] [--limit N]   replies stored by mailsync and not judged yet, with what is needed to judge them
   todo        MASTER [--mandate M] [--on YYYY-MM-DD] [--limit N]   the work list: our move, follow-ups due, try again
   show        MASTER (--lead L0001 | --company C0001 | --text "name, domain, person, email")
   needs       MASTER [--mandate M] [--stage S ...] [--limit N]    what is missing: contacts, emails, fields
@@ -28,7 +29,7 @@ Read commands (print JSON, change nothing):
       --country C  country for rows that have none (a file per country)
 
 Write commands (all or nothing; backup first; verified after saving):
-  apply         MASTER OPS.json --by NAME      ops: add-contact, update-contact, log, sync-thread, set-lead,
+  apply         MASTER OPS.json --by NAME      ops: add-contact, update-contact, log, sync-thread, review, set-lead,
                                                set-company, merge-company, merge-contact, mark-checked
   apply-import  MASTER INPUT --mandate M --map JSON --by NAME [--type T] [--sheet NAME] [--header-row N]
                 [--colours JSON] [--decisions JSON] [--approved] [--owner NAME] [--source LABEL]
@@ -64,7 +65,7 @@ PREFIX = {"Companies": ("C", 4), "Contacts": ("P", 4), "Leads": ("L", 4), "Activ
 DATE_COLS = {"Date", "Revisit on", "Next action date", "Last contact", "Reply received", "Updated on", "Backfill reached"}
 SYNC_MODES = ("Backfill in progress", "Backfill", "Update only", "Update")   # "Update only": the user chose not to read the inbox's history; updates start from up_to
 INBOXES = ["LinkedIn", "Sales Navigator", "Outlook", "Gmail"]
-TOOL_VERSION = 20261217          # release date of this tool; the master records the oldest release allowed to write to it
+TOOL_VERSION = 20261218          # release date of this tool; the master records the oldest release allowed to write to it
 VERSION_LIST = "Minimum tool version"
 STAGES = ["To contact", "In conversation", "On hold", "Closed"]   # To contact: no reply yet (contacted or not). In conversation: they replied, or we spoke. Closed: finished, Outcome says why
 STAGE_ORDER = {s: i for i, s in enumerate(STAGES)}
@@ -1041,6 +1042,66 @@ def profiles_due(db, mandate=None, owner=None, limit=0):
             "due": res[:limit] if limit else res}
 
 
+def auto_summary(text):
+    """The summary sync-thread writes from a message's text when nobody gave one."""
+    t = re.sub(r"\s+", " ", str(text or "")).strip()
+    return t[:180] + ("…" if len(t) > 180 else "") if t else ""
+
+
+def op_review(db, op):
+    """Write the one-line summary of a stored message. Meant for replies stored by mailsync ([not reviewed]): it replaces only
+    a summary the tool wrote (the marker, the message's own opening, or a stock placeholder), never one a person wrote,
+    unless "force": true. The lead's Reply summary follows on save."""
+    a = next((x for x in db.rows["Activity"] if x["Activity ID"] == op.get("activity")), None)
+    if not a:
+        raise DBError(f"review: activity '{op.get('activity')}' does not exist")
+    new = one_line(op.get("summary"), "review: summary")
+    if not new or new.startswith(UNREVIEWED.strip()):
+        raise DBError("review: summary is required: one line saying what the message says or asks")
+    cur = str(a["Summary"] or "").strip()
+    written_by_tool = (not cur or cur.startswith(UNREVIEWED.strip()) or cur == auto_summary(a.get("Message"))
+                       or is_generic_summary(cur, strict=True))
+    if not written_by_tool and not op.get("force"):
+        raise DBError(f"review: {a['Activity ID']} already has a summary someone wrote ('{cur[:80]}'); give \"force\": true only if the user asked to replace it")
+    db.update("Activity", a, "Summary", new)
+    return {"activity": a["Activity ID"], "lead": a["Lead ID"], "summary_before": cur or None, "summary": new}
+
+
+def unreviewed(db, mandate=None, owner=None, limit=0):
+    """Leads with replies stored by mailsync and not judged yet ([not reviewed]), with what is needed to judge them:
+    the new messages in full, the few before them, the current profile and the lead's position. The mailbox is not read."""
+    by_lead = {}
+    for a in db.rows["Activity"]:
+        by_lead.setdefault(a["Lead ID"], []).append(a)
+    order = lambda a: (a["Date"] or datetime.date(1900, 1, 1), str(a.get("Time") or ""), a["Activity ID"])
+    res = []
+    for lid, acts in by_lead.items():
+        l = db.lead.get(lid)
+        if not l or (mandate and l["Mandate"] != mandate) or (owner and l["Owner"] != owner):
+            continue
+        acts = sorted(acts, key=order)
+        marked = [i for i, a in enumerate(acts) if str(a["Summary"] or "").startswith(UNREVIEWED.strip())]
+        if not marked:
+            continue
+        first = marked[0]
+        c = db.company[l["Company ID"]]
+        view = lambda a, n: {"id": a["Activity ID"], "date": a["Date"], "time": a.get("Time"), "direction": a["Direction"], "channel": a["Channel"],
+                             "type": a["Type"], "contact": (db.contact.get(a.get("Contact ID")) or {}).get("Name"), "subject": a.get("Subject"),
+                             "summary": a["Summary"], "text": (a.get("Message") or "")[:n] or None}
+        res.append({"lead": lid, "company": c["Company name"], "company_id": c["Company ID"], "mandate": l["Mandate"], "owner": l["Owner"],
+                    "stage": l["Stage"], "outcome": l["Outcome"], "next_action": l["Next action"], "next_action_date": l["Next action date"],
+                    "profile": c.get("Profile"), "profile_as_of": c.get("Profile as of"), "profile_state": profile_state(db, c, acts),
+                    "before": [view(a, 600) for a in acts[max(0, first - 3):first]],
+                    "new": [dict(view(a, 4000), needs_summary=i in marked) for i, a in enumerate(acts) if i >= first],
+                    "latest": str(acts[marked[-1]]["Date"])})
+    res.sort(key=lambda r: r["latest"], reverse=True)
+    return {"leads": len(res), "how_to_use": "For each lead: read 'new' (with 'before' and the profile for context). For every message with "
+            "needs_summary, apply review {activity, summary}: one line on what it says or asks. In the same apply, judge the newest reply "
+            "(set-lead: outcome, reason, revisit_on, or next_action and next_action_date) and give the profile with set-company when "
+            "the messages teach something about the company. Never open the mailbox for these.",
+            "to_review": res[:limit] if limit else res}
+
+
 def todo(db, mandate=None, on=None, limit=0, owner=None):
     """The day's list, read from Next action and its date."""
     on = on or today()
@@ -1617,7 +1678,7 @@ def op_sync_thread(db, op, by, refs=None):
             res["already_recorded"] += 1
             prev_dir = x["dir"]
             continue
-        summary = x["summary"] or (re.sub(r"\s+", " ", x["text"])[:180] + ("…" if len(x["text"]) > 180 else ""))
+        summary = x["summary"] or auto_summary(x["text"])
         if op.get("unreviewed") and x["dir"] == "In":
             summary = UNREVIEWED + summary
         ph = assigned.get(xi)
@@ -1770,8 +1831,10 @@ def run_ops(db, ops, by):
                 results.append(op_set_company(db, op))
             elif kind == "mark-checked":
                 results.append(op_mark_checked(db, op, by))
+            elif kind == "review":
+                results.append(op_review(db, op))
             else:
-                raise DBError(f"unknown op '{kind}'. Use add-contact, update-contact, log, sync-thread, set-lead, set-company, merge-company, merge-contact or mark-checked")
+                raise DBError(f"unknown op '{kind}'. Use add-contact, update-contact, log, sync-thread, review, set-lead, set-company, merge-company, merge-contact or mark-checked")
         except DBError as e:
             raise DBError(f"operation {i} ({kind}): {e}. Nothing was written.")
     return results
@@ -2957,6 +3020,7 @@ def main():
     p = sub.add_parser("queue"); p.add_argument("master"); p.add_argument("--mandate", required=True); p.add_argument("--stage", default="To contact"); p.add_argument("--fit"); p.add_argument("--limit", type=int, default=0)
     p.add_argument("--include-contacted", action="store_true", help="with To contact: also leads already written to (by default only those never contacted)")
     p = sub.add_parser("profiles-due"); p.add_argument("master"); p.add_argument("--mandate"); p.add_argument("--owner"); p.add_argument("--limit", type=int, default=0)
+    p = sub.add_parser("unreviewed"); p.add_argument("master"); p.add_argument("--mandate"); p.add_argument("--owner"); p.add_argument("--limit", type=int, default=0)
     p = sub.add_parser("duplicates"); p.add_argument("master")
     p = sub.add_parser("who"); p.add_argument("master"); p.add_argument("--email"); p.add_argument("--name"); p.add_argument("--linkedin"); p.add_argument("--domain")
     p = sub.add_parser("thread"); p.add_argument("master"); p.add_argument("--lead", required=True)
@@ -3086,6 +3150,8 @@ def main():
             out({"refreshed": True, "closed_no_response": getattr(db, "closed_no_response", []), "save": db.save(a.by)})
         elif a.cmd == "profiles-due":
             out(profiles_due(db, a.mandate, a.owner, a.limit))
+        elif a.cmd == "unreviewed":
+            out(unreviewed(db, a.mandate, a.owner, a.limit))
         elif a.cmd == "show":
             if a.lead:
                 if a.lead not in db.lead:

@@ -22,7 +22,7 @@ Before starting:
 - If sending cannot be verified, do not record the message as sent.
 - If the user explicitly skips a contact, move on without recording an unsent response as sent.
 - Calling slot selection does not activate booking: Guided Reply never creates a calendar event, an invitation or a hold.
-- Channels: LinkedIn and Sales Navigator by default. Outlook is used only for the email handoff (section "Email requests"), for checking in Sent Items, read only, whether the user has already emailed the contact, and for verifying a sent email.
+- Channels: LinkedIn and Sales Navigator by default. Outlook is used only for the email handoff (section "Email requests"), for checking in Sent Items, read only, whether the user has already emailed the contact, and for verifying a sent email. For a mailbox kept by mailsync (procedures/reply-review.md, section "Mail kept by mailsync"), Sent Items and the received mail are checked in the master, not in Outlook: an email the user sent, or a reply received, is an Email row of the lead (`thread --lead`) once mailsync has run since; if it is not there, ask the user to run mailsync, then check again.
 
 ## Workflow
 

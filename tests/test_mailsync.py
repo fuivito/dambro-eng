@@ -460,3 +460,20 @@ def test_an_existing_sync_log_note_is_kept(master):
     assert rep["saved"]
     log = rows(master, "Sync log")[0]
     assert log["Notes"] == "First pass by hand: 217 messages" and log["Mode"] == "Update"
+
+
+def test_clean_body_cuts_a_signature_after_the_sign_off():
+    body = ("Hi Nabhan,\n\nunderstood, thanks for the clarification. Please find attached the NDA.\n\nBest\nEnrico\n\n"
+            "Enrico Damioli\ndambro advisory | London\n+44 7700 900000\nwww.example.com\n")
+    assert clean_body(body) == "Hi Nabhan,\n\nunderstood, thanks for the clarification. Please find attached the NDA.\n\nBest\nEnrico"
+    it = "Buongiorno,\n\nsì, possiamo sentirci giovedì.\n\nCordiali saluti\nMarco Rossi\nAmministratore\nRossi Dental Srl\nVia Roma 1, Milano\n"
+    assert clean_body(it).endswith("Cordiali saluti\nMarco Rossi") and "Via Roma" not in clean_body(it)
+
+
+def test_clean_body_keeps_a_long_message_after_a_thanks():
+    body = "Hi,\n\nThanks,\n" + "\n".join(f"Point {i}: details of our position on item {i}." for i in range(1, 15))
+    assert "Point 14" in clean_body(body)
+
+
+def test_clean_body_keeps_a_sign_off_word_inside_a_sentence():
+    assert clean_body("Hi Enrico,\nThanks for the call. Best regards to the team.\nAnna") .endswith("Anna")

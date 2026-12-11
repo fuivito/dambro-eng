@@ -67,7 +67,7 @@ A pending slot is a call slot that the user has proposed to a contact in a messa
 
 ### Recording
 
-- Once a message is verified as sent, record both proposed slots as pending. Verification means the message is found in the sent conversation or in Sent Items (procedures/guided-reply.md, section "After the user confirms sending"; procedures/email-outreach.md, section "Updating the sent state" for email).
+- Once a message is verified as sent, record both proposed slots as pending. Verification means the message is found in the sent conversation or in Sent Items (procedures/guided-reply.md, section "After the user confirms sending"; procedures/email-outreach.md, section "Updating the sent state" for email). For a mailbox kept by mailsync (procedures/reply-review.md, section "Mail kept by mailsync"), Sent Items and the received mail are checked in the master, not in Outlook: an email the user sent, or a reply received, is an Email row of the lead (`thread --lead`) once mailsync has run since; if it is not there, ask the user to run mailsync, then check again.
 - Record the slots that appear in the final message actually sent, including any change the user made to them.
 - Do not reserve slots from unsent drafts or from text that was only prepared. A draft proposal is not a pending slot.
 - Persist pending slots in the lead's Next action in the master database (procedures/reply-review.md, section "Store the conversations"), with a set-lead or log operation. Preserve the other information in the field. Nothing else stores slots.

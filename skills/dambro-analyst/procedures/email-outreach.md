@@ -2,7 +2,7 @@
 
 Status: new, not operationally tested. Prepares Outlook drafts only. Never sends an email. Draft creation permission is unverified until first use.
 
-Research and verify email addresses, and prepare Outlook outreach drafts for approved companies where no suitable contact is available to approach on LinkedIn. The result is a draft in the user's business Outlook mailbox, or labelled text when drafts cannot be saved. The user reviews and sends himself. It never sends an email.
+Research and verify email addresses, and prepare Outlook outreach drafts for approved companies where no suitable contact is available to approach on LinkedIn. The result is a draft in the user's business Outlook mailbox, or labelled text when drafts cannot be saved. The user reviews and sends himself. It never sends an email. For a mailbox kept by mailsync (procedures/reply-review.md, section "Mail kept by mailsync"), Sent Items and the received mail are checked in the master, not in Outlook: an email the user sent, or a reply received, is an Email row of the lead (`thread --lead`) once mailsync has run since; if it is not there, ask the user to run mailsync, then check again.
 
 A contact who replied on LinkedIn or Sales Navigator and asks to be emailed, or asks for the user's address, is not handled here: continuing an existing conversation by email is Guided Reply (procedures/guided-reply.md).
 

@@ -1,6 +1,6 @@
 # Reply Review (Analyst)
 
-Status: read and record only. Since 18/11/2026 it stores every conversation in full with one summary per lead, and runs in two modes, a first pass through the whole inbox and routine updates from the last check (section "Two modes"); these have been tested on the database with sample threads only, not yet in a live run on LinkedIn or Outlook. LinkedIn and Sales Navigator review: exercised in earlier live use, and once more on three contacts (the save path was not exercised in that run). Outlook email review (section "Outlook email review"): exercised once, read only, on one contact; otherwise not operationally tested. A complete Reply Review covers LinkedIn, Sales Navigator and Outlook by default.
+Status: read and record only. Since 11/12/2026 a mailbox kept by mailsync is never read in a chat: its replies are judged from the master (section "Mail kept by mailsync"); used live once, on Vittorio's mailbox. Since 18/11/2026 it stores every conversation in full with one summary per lead, and runs in two modes, a first pass through the whole inbox and routine updates from the last check (section "Two modes"); these have been tested on the database with sample threads only, not yet in a live run on LinkedIn or Outlook. LinkedIn and Sales Navigator review: exercised in earlier live use, and once more on three contacts (the save path was not exercised in that run). Outlook email review (section "Outlook email review"): exercised once, read only, on one contact; otherwise not operationally tested. A complete Reply Review covers LinkedIn, Sales Navigator and Outlook by default.
 
 Read LinkedIn, Sales Navigator and email correspondence, match each conversation to its lead, store every message of it in full in the master database (both directions, with date and time), and update what happens next. The database then holds the whole conversation of each lead, so it can be read there without opening LinkedIn or the mailbox.
 
@@ -14,9 +14,25 @@ Before starting:
 - Load the user configuration (SKILL.md, section "The user and their configuration") for the user's LinkedIn account, mailbox and inbox account names, and the mandate configurations (section "Campaigns and configuration files") for any mandate sent from a different account. The inbox pass covers every mandate; it does not need a configuration per campaign.
 - Read references/linkedin-browser.md before the first LinkedIn browser step.
 
+## Mail kept by mailsync
+
+mailsync is a script that runs on each person's Mac and copies the email exchanged with leads into the master, read only (repo `dambro-eng`, folder `mailsync`; the zip is in the shared folder `tools`). A mailbox is kept by mailsync when its Outlook row in `last-checked` has `by` "mailsync". For such a mailbox:
+
+- **Never read the mailbox in a chat.** No searches, no opened messages, no Sent Items check, no `mail-queries`, no first pass, no backfill. Everything it holds about the leads is already in the master, with the text of each message.
+- **Judge what it stored.** Run `unreviewed --owner "<the person running it>"`. It lists every lead with replies that mailsync stored and nobody has judged yet (their summary starts with `[not reviewed]`), each with the new messages in full, the three messages before them, the company profile and the lead's position. For each lead, in one `apply`:
+  - `{"op": "review", "activity": "<id>", "summary": "<one line>"}` for every message with `needs_summary`: what it says or asks, as for a reply's summary in section "Store the conversations" ("Open to a call w/c 14 Dec; wants the buyer's name first"). It replaces the marker; the lead's Reply summary follows.
+  - the judgement of the newest reply (section "Store the conversations", "Judge the newest reply") with `set-lead`: outcome, reason and revisit_on, or an agreed `next_action` with its date; nothing when the tool's own next step is right;
+  - the company profile with `set-company` when the messages teach something about the company (section "The company profile" of the reference), rewritten from the current profile plus the new messages only.
+  Then run `profiles-due --owner "<the person running it>"` for anything else due (a call or meeting logged by hand).
+- **When it last ran.** `last-checked` gives the Outlook row's `checked_up_to`. If it is older than this morning, or the user expects a reply that is not in the master, ask the user to run mailsync on their Mac (`cd ~/dambro-mailsync/mailsync-tool && python3 -m mailsync run`) and wait. Do not read Outlook to fill the gap.
+- **What it does not cover.** LinkedIn and Sales Navigator are still read in the browser as below. A reply mailsync could not place is listed in its report on the user's Mac (`~/.dambro/reports`): unclear leads, people writing from companies never contacted, new addresses at known companies. If the user shares that list, handle each item as in section "Check conversations" (add a contact with `add-contact`, report a company not in the database); never search the mailbox for them.
+- **Corrections.** A summary someone wrote is never replaced: `review` refuses it unless the user asks and you give `"force": true`.
+
+A mailbox without a mailsync row (`by` is a person's name, or there is no Outlook row) is read as described in the rest of this procedure.
+
 ## Two modes
 
-Run `last-checked --account "<the person running it>"` first. For each inbox (LinkedIn, Sales Navigator, Outlook) it says whether the first pass has not started, is in progress (and how far back it has got), or is finished, and then where the next update starts.
+Run `last-checked --account "<the person running it>"` first. An Outlook mailbox whose row has `by` "mailsync" is not read at all: go to section "Mail kept by mailsync" for it. For each inbox (LinkedIn, Sales Navigator, Outlook) it says whether the first pass has not started, is in progress (and how far back it has got), or is finished, and then where the next update starts.
 
 **Never read history the database already has.** Two rules decide what to open, whatever the mode:
 
@@ -48,7 +64,7 @@ In either mode:
 
 ## Channels and coverage
 
-- A complete Reply Review checks all three sources: the regular LinkedIn inbox, the Sales Navigator inbox and the authorised business Outlook mailbox.
+- A complete Reply Review checks all three sources: the regular LinkedIn inbox, the Sales Navigator inbox and the authorised business Outlook mailbox. For a mailbox kept by mailsync, checking it means judging what mailsync stored (section "Mail kept by mailsync"); report when mailsync last ran.
 - If the user explicitly restricts the channels (for example "LinkedIn only", "skip Outlook" or "Outlook only"), check only those. Report the others as not checked by instruction. Do not report them as clear.
 - If a source is unavailable (not signed in, connector missing, access error), report the limitation, complete the useful checks that are still possible on the other sources, and do not claim complete coverage. Record in the database only what the checks that were completed support (section "Updating the position").
 
@@ -66,7 +82,7 @@ In either mode:
 
 ## Outlook email review
 
-Status: read only. Exercised once, on one contact; otherwise not operationally tested.
+Status: read only. Exercised once, on one contact; otherwise not operationally tested. Only for a mailbox not kept by mailsync (section "Mail kept by mailsync").
 
 Runs by default as part of a complete Reply Review (section "Channels and coverage"). It is skipped only if the user explicitly restricts the channels, in which case the report says the email check was not done by instruction. If Outlook is unavailable, report that; do not assume that no email was sent. When a LinkedIn reply asks to be emailed, this review also establishes whether an email has since been sent (Sent Items) and whether the contact answered. Preparing a reply is Guided Reply (procedures/guided-reply.md), and a new email approach is Email Outreach (procedures/email-outreach.md). Neither is part of this review.
 
@@ -88,7 +104,7 @@ Hard limits, learned from the S&M backfill of 10/12/2026 (most of its cost was f
 - Never type a long text into an operation. Store at most the first 600 characters of a message and its one-line summary; the source ID keeps the original reachable.
 - Leads Closed, or On hold with nothing new: do not store their old messages. Record one dated Note summarising the conversation (who, when, outcome) and move on.
 - Work in batches of about 10 leads per session, and start a fresh chat for the next batch (`last-checked` and `sync-scope` show where to continue). A long chat costs more at every step.
-- Once the mail script exists (it copies email into the master without Claude), do not backfill email in a chat at all: judge only what it stored.
+- A mailbox kept by mailsync is never read in a chat (section "Mail kept by mailsync"). These limits apply only to a mailbox that mailsync does not keep.
 
 A mailbox read message by message costs far more than the conversations are worth: each reply repeats the whole thread below it, and listing a mailbox returns about 1,000 tokens per email. Read this way instead, in a first pass and in updates alike:
 
@@ -147,4 +163,4 @@ Apply and verify (SKILL.md, section "Saving and verification").
 
 ## Reply review report
 
-A short chat summary (the database holds the detail): the mode per inbox (first pass or update) and its marker before and after the run (or why it was not moved), for a first pass how far back it has got, conversations read, messages added, messages completed (rows that had no text) and messages already stored, leads whose position changed, what was checked in this run (inboxes, conversations re-read, number of contacts; for an Outlook review also the mailbox, the folders and queries searched, and what was not searched), number of new or changed replies, actions needing the user (table), conversations or campaigns that could not be checked, unmatched or out-of-scope replies, conflicts held for the user, and files not updated. Only a completed check counts as a successful check; state any gaps in coverage plainly.
+A short chat summary (the database holds the detail): for a mailbox kept by mailsync, when it last ran and the replies judged (leads, closed or put on hold, next steps set, profiles updated); for each other inbox, the mode (first pass or update) and its marker before and after the run (or why it was not moved), for a first pass how far back it has got, conversations read, messages added, messages completed (rows that had no text) and messages already stored, leads whose position changed, what was checked in this run (inboxes, conversations re-read, number of contacts; for an Outlook review also the mailbox, the folders and queries searched, and what was not searched), number of new or changed replies, actions needing the user (table), conversations or campaigns that could not be checked, unmatched or out-of-scope replies, conflicts held for the user, and files not updated. Only a completed check counts as a successful check; state any gaps in coverage plainly.
